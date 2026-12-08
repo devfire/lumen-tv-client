@@ -34,7 +34,7 @@ class AlbumPickerViewModel(
     private val sessionStore: SessionStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onUnauthorized: () -> Unit = {},
-    private val onPicked: (Long?) -> Unit = {},
+    private val onPicked: (Long?, String) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val _state = MutableStateFlow(AlbumPickerUiState())
     val state: StateFlow<AlbumPickerUiState> = _state.asStateFlow()
@@ -48,10 +48,10 @@ class AlbumPickerViewModel(
 
     fun retry() = load()
 
-    fun pick(albumId: Long?) {
+    fun pick(albumId: Long?, title: String) {
         viewModelScope.launch {
             withContext(io) { sessionStore.setAlbumId(albumId) }
-            onPicked(albumId)
+            onPicked(albumId, title)
         }
     }
 
@@ -93,7 +93,7 @@ class AlbumPickerViewModel(
             api: LumenApi,
             store: SessionStore,
             onUnauthorized: () -> Unit,
-            onPicked: (Long?) -> Unit,
+            onPicked: (Long?, String) -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer { AlbumPickerViewModel(api, store, onUnauthorized = onUnauthorized, onPicked = onPicked) }
         }

@@ -34,6 +34,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.lumen.tv.data.Album
 import com.lumen.tv.data.LumenApi
 
 /** Album picker: D-pad grid, "All photos" first, then one card per album. */
@@ -95,16 +96,16 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                             coverUrl = null,
                             selected = lastAlbumId == null,
                             modifier = Modifier.focusRequester(firstFocus),
-                            onClick = { vm.pick(null) },
+                            onClick = { vm.pick(null, "All photos") },
                         )
                     }
                     items(state.albums, key = { it.id }) { album ->
                         AlbumCard(
-                            title = album.title?.takeIf { it.isNotBlank() } ?: "Untitled album",
+                            title = album.displayTitle,
                             subtitle = "${album.item_count} photos",
                             coverUrl = album.cover_image_url?.let { api.resolve(it) },
                             selected = lastAlbumId == album.id,
-                            onClick = { vm.pick(album.id) },
+                            onClick = { vm.pick(album.id, album.displayTitle) },
                         )
                     }
                 }
@@ -151,3 +152,7 @@ private fun AlbumCard(
         }
     }
 }
+
+/** Card and grid header text for an album. */
+private val Album.displayTitle: String
+    get() = title?.takeIf { it.isNotBlank() } ?: "Untitled album"

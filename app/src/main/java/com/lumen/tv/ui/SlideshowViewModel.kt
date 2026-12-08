@@ -61,6 +61,8 @@ class SlideshowViewModel(
     private val api: LumenApi,
     private val sessionStore: SessionStore,
     private val albumId: Long? = null,
+    /** When set, open on this slideshow position instead of the stored resume point. */
+    private val startPosition: Long? = null,
     private val prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onUnauthorized: () -> Unit = {},
@@ -170,10 +172,12 @@ class SlideshowViewModel(
                             },
                         )
                     }
-                    val resumeFrom = if (storedPosition == null || storedPosition == 0L) {
-                        null
-                    } else {
-                        storedPosition - 1
+                    // `next` returns the slide after `position`, so aim one back;
+                    // null (or 0) starts from the first photo.
+                    val resumeFrom = when {
+                        startPosition != null -> if (startPosition == 0L) null else startPosition - 1
+                        storedPosition == null || storedPosition == 0L -> null
+                        else -> storedPosition - 1
                     }
                     fetch(
                         apiCall = { api.slideNext(resumeFrom, sizeBucket, albumId) },
@@ -384,11 +388,12 @@ class SlideshowViewModel(
             api: LumenApi,
             store: SessionStore,
             albumId: Long? = null,
+            startPosition: Long? = null,
             prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
             onUnauthorized: () -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SlideshowViewModel(api, store, albumId, prefetch, onUnauthorized = onUnauthorized)
+                SlideshowViewModel(api, store, albumId, startPosition, prefetch, onUnauthorized = onUnauthorized)
             }
         }
     }

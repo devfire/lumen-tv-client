@@ -1,0 +1,168 @@
+package com.lumen.tv.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import com.lumen.tv.data.LumenApi
+import coil3.compose.AsyncImage
+import com.lumen.tv.data.MAX_PEEK_N
+
+/** Pages fetched per scroll trigger; keeps the D-pad from reaching an unloaded row. */
+private const val SCROLL_AHEAD = MAX_PEEK_N
+
+/**
+ * Pick a photo: D-pad grid of thumbnails in slideshow order. Selecting a
+ * cell opens the slideshow at that photo's position.
+ */
+@Composable
+fun PhotoGridScreen(
+    vm: PhotoGridViewModel,
+    api: LumenApi,
+    title: String,
+    onBack: () -> Unit,
+    onPick: (position: Long) -> Unit,
+    onOpenSettings: () -> Unit = {},
+) {
+    val state by vm.state.collectAsState()
+    val firstFocus = remember { FocusRequester() }
+    val grid = rememberLazyGridState()
+
+    LaunchedEffect(Unit) { vm.start() }
+    LaunchedEffect(state.loading) {
+        if (!state.loading) {
+            try {
+                firstFocus.requestFocus()
+            } catch (_: IllegalStateException) {
+            }
+        }
+    }
+    // Stay ahead of the D-pad: fetch more pages as the last visible cell nears
+    // the end of the loaded entries.
+    LaunchedEffect(grid) {
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect {
+                if (!state.exhausted && it >= state.entries.size - SCROLL_AHEAD) vm.requestMore()
+            }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)
+            .onKeyEvent { event ->
+                if (event.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && event.key == Key.Menu) {
+                    onOpenSettings(); true
+                } else {
+                    false
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(title, style = MaterialTheme.typography.headlineMedium)
+                state.total?.let { Text("$it photos", style = MaterialTheme.typography.bodyMedium) }
+            }
+            Button(onClick = onOpenSettings) { Text("Settings") }
+        }
+        Spacer(Modifier.height(8.dp))
+        when {
+            state.error != null -> {
+                Text(state.error!!, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = vm::retry, modifier = Modifier.focusRequester(firstFocus)) { Text("Retry") }
+            }
+            state.loading && state.entries.isEmpty() -> Text("Loading photos…")
+            state.reconnecting && state.entries.isEmpty() -> Text("Reconnecting…")
+            state.entries.isEmpty() -> {
+                Text("No photos here yet — sync in admin UI")
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onBack, modifier = Modifier.focusRequester(firstFocus)) { Text("Back to albums") }
+            }
+            else -> {
+                if (state.reconnecting) Text("Reconnecting…")
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    state = grid,
+                    contentPadding = PaddingValues(vertical = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(state.entries, key = { _, entry -> entry.position }) { index, entry ->
+                        PhotoCell(
+                            url = api.resolve(entry.item.image_url),
+                            position = entry.position,
+                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            onClick = { onPick(entry.position) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoCell(
+    url: String,
+    position: Long,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(12.dp)),
+        // The cell is a full-bleed photo, so focus is shown by a border, not colors.
+        border = ClickableSurfaceDefaults.border(
+            focusedBorder = androidx.tv.material3.Border(
+                border = BorderStroke(3.dp, MaterialTheme.colorScheme.onSurface),
+            ),
+        ),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+        ),
+    ) {
+        AsyncImage(
+            model = url,
+            contentDescription = "Photo ${position + 1}",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f),
+        )
+    }
+}

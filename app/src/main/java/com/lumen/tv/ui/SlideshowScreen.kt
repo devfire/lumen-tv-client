@@ -62,9 +62,11 @@ fun SlideshowScreen(
     api: LumenApi,
     store: SessionStore,
     albumId: Long? = null,
+    /** Picked from the photo grid: the slideshow opens on this position (0-based). */
+    startPosition: Long,
     onUnauthorized: () -> Unit,
     onOpenSettings: () -> Unit,
-    onBackToAlbums: () -> Unit = {},
+    onBack: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -91,7 +93,7 @@ fun SlideshowScreen(
     }
     val vm: SlideshowViewModel = viewModel(
         key = api.baseUrl.toString() + "#" + (albumId?.toString() ?: "all"),
-        factory = SlideshowViewModel.factory(api, store, albumId, prefetch, onUnauthorized),
+        factory = SlideshowViewModel.factory(api, store, albumId, startPosition, prefetch, onUnauthorized),
     )
     val state by vm.state.collectAsState()
 
@@ -146,7 +148,7 @@ fun SlideshowScreen(
                         onOpenSettings(); true
                     }
                     Key.Back, Key.Escape -> {
-                        onBackToAlbums(); true
+                        onBack(); true
                     }
                     else -> false
                 }
@@ -162,7 +164,7 @@ fun SlideshowScreen(
                     if (albumId == null) "No photos yet — sync in admin UI" else "This album has no photos",
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                Button(onClick = onBackToAlbums) { Text("Pick another album") }
+                Button(onClick = onBack) { Text("Back to photos") }
             }
         } else if (slide != null && request != null) {
             AsyncImage(
