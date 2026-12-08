@@ -1,6 +1,7 @@
 package com.lumen.tv.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,10 +116,13 @@ fun SlideshowScreen(
         }
     }
 
+    // focusable() is load-bearing: focusRequester alone cannot hold focus,
+    // so without it onKeyEvent below never fires and the D-pad is dead.
     Box(
         modifier = Modifier
             .fillMaxSize()
             .focusRequester(focus)
+            .focusable()
             .onKeyEvent { event ->
                 if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) {
                     return@onKeyEvent false
