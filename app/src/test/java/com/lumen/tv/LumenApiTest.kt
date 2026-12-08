@@ -1,0 +1,195 @@
+package com.lumen.tv
+
+import com.lumen.tv.data.ApiErrorCode
+import com.lumen.tv.data.ApiResult
+import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.Me
+import com.lumen.tv.data.PairPoll
+import com.lumen.tv.data.PairStart
+import com.lumen.tv.data.Peek
+import com.lumen.tv.data.Slide
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/**
+ * Golden server-contract tests (no live server): exact wire names for
+ * pairing, polling, `me`, slideshow, and peek calls, plus the error
+ * envelope. Branching is on `code`, never on HTTP status.
+ */
+class LumenApiTest {
+    private lateinit var server: MockWebServer
+    private lateinit var api: LumenApi
+
+    @Before
+    fun setUp() {
+        server = MockWebServer()
+        server.start()
+        api = LumenApi(server.url("/"), OkHttpClient())
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+    }
+
+    private fun json(body: String, code: Int = 200): MockResponse =
+        MockResponse().setResponseCode(code)
+            .addHeader("Content-Type", "application/json")
+            .setBody(body)
+
+    @Test
+    fun pairStartParsesWireNames() {
+        server.enqueue(
+            json(
+                """{"device_code":"dc-1","user_code":"ABCD-EFGH","verify_url":"http://h/pair",
+                   |"expires_in":600,"interval":5}""".trimMargin(),
+            ),
+        )
+        val res = api.startPair()
+        val start = (res as ApiResult.Ok<PairStart>).value
+        assertEquals("ABCD-EFGH", start.user_code)
+        assertEquals(600, start.expires_in)
+        assertEquals(5, start.interval)
+        val req = server.takeRequest()
+        assertEquals("/v1/pair", req.path)
+        assertEquals("{}", req.body.readUtf8())
+    }
+
+    @Test
+    fun pollPendingThenApproved() {
+        server.enqueue(json("""{"status":"pending","interval":5}"""))
+        server.enqueue(
+            json(
+                """{"status":"approved","device_id":7,"device_name":"Den TV",
+                   |"device_token":"tok-1"}""".trimMargin(),
+            ),
+        )
+        val pending = (api.pollPair("dc-1") as ApiResult.Ok<PairPoll>).value
+        assertTrue(pending is PairPoll.Pending)
+        assertEquals(5, (pending as PairPoll.Pending).interval)
+        val approved = (api.pollPair("dc-1") as ApiResult.Ok<PairPoll>).value
+        assertTrue(approved is PairPoll.Approved)
+        val req = server.takeRequest()
+        assertEquals("/v1/pair/poll", req.path)
+    }
+
+    @Test
+    fun emptyDeviceCodeNeverSent() {
+        val res = api.pollPair("")
+        assertTrue(res is ApiResult.Http)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun nextParsesSlideWithQuery() {
+        server.enqueue(
+            json(
+                """{"position":4,"total":9,"item":{"id":3,"taken_at":1700000000000,
+                   |"tz_offset":-18000000,"image_url":"/v1/media/3/image?size=1080p"}}""".trimMargin(),
+            ),
+        )
+        val res = api.slideNext(4)
+        val slide = (res as ApiResult.Ok<Slide>).value
+        assertEquals(4, slide.position)
+        assertEquals("/v1/media/3/image?size=1080p", slide.item.image_url)
+        val path = server.takeRequest().path!!
+        assertTrue(path.startsWith("/v1/slideshow/next?"))
+        assertTrue(path.contains("position=4"))
+        assertTrue(path.contains("size=1080p"))
+    }
+
+    @Test
+    fun nullPositionOmitsParam() {
+        server.enqueue(json("""{"position":0,"total":1,"item":{"id":1,"taken_at":1,"tz_offset":0,"image_url":"/x"}}"""))
+        api.slideNext(null)
+        assertTrue(!server.takeRequest().path!!.contains("position="))
+    }
+
+    @Test
+    fun rateLimitedSurfacesRetryAfter() {
+        server.enqueue(
+            MockResponse().setResponseCode(429)
+                .addHeader("Retry-After", "7")
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"error\":{\"code\":\"rate_limited\",\"message\":\"slow down\"}}"),
+        )
+        val res = api.startPair()
+        val http = res as ApiResult.Http
+        assertTrue(http.code is ApiErrorCode.RateLimited)
+        assertEquals(7L, http.retryAfterSecs)
+    }
+
+    @Test
+    fun meWithSyncingAndUnknownField() {
+        server.enqueue(
+            json(
+                """{"device_id":1,"device_name":"T","item_count":10,"future_top":1,
+                   |"accounts":[{"id":2,"provider":"google","status":"syncing","future":true}]}""".trimMargin(),
+            ),
+        )
+        val me = (api.me() as ApiResult.Ok<Me>).value
+        assertEquals(10, me.item_count)
+        assertEquals("syncing", me.accounts.single().status)
+    }
+
+    @Test
+    fun unknownErrorCodeMapsToUnknown() {
+        server.enqueue(
+            json("""{"error":{"code":"teapot_future","message":"x"}}""", code = 418),
+        )
+        val res = api.me()
+        val http = res as ApiResult.Http
+        assertEquals(ApiErrorCode.Unknown("teapot_future"), http.code)
+    }
+
+    @Test
+    fun unauthorizedWithoutEnvelope() {
+        server.enqueue(MockResponse().setResponseCode(401))
+        val res = api.me()
+        val http = res as ApiResult.Http
+        assertTrue(http.code is ApiErrorCode.Unauthorized)
+    }
+
+    @Test
+    fun peekClampsN() {
+        server.enqueue(json("""{"total":5,"items":[]}"""))
+        api.peek(3, n = 99)
+        val path = server.takeRequest().path!!
+        assertTrue(path.contains("n=8"))
+        assertTrue(!path.contains("album_id"))
+    }
+
+    @Test
+    fun resolveJoinsBase() {
+        assertEquals(
+            server.url("/v1/media/3/image?size=1080p").toString(),
+            api.resolve("/v1/media/3/image?size=1080p"),
+        )
+    }
+
+    @Test
+    fun normalizeBaseUrl() {
+        assertEquals("http://192.168.1.50:8080/", LumenApi.normalizeBaseUrl("http://192.168.1.50:8080/")!!.toString())
+        assertNull(LumenApi.normalizeBaseUrl("https://host:8080"))
+        assertNull(LumenApi.normalizeBaseUrl("not a url"))
+        assertNull(LumenApi.normalizeBaseUrl(""))
+        assertEquals("http://h:8080/", LumenApi.normalizeBaseUrl("  http://h:8080  ")!!.toString())
+    }
+
+    @Test
+    fun authHeaderOnlyOnTvApi() {
+        assertTrue(com.lumen.tv.data.HttpClient.needsAuth("/v1/me"))
+        assertTrue(com.lumen.tv.data.HttpClient.needsAuth("/v1/media/1/image"))
+        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/v1/pair"))
+        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/v1/pair/poll"))
+        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/healthz"))
+    }
+
+}

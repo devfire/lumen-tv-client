@@ -1,0 +1,112 @@
+package com.lumen.tv.data
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/**
+ * Exact wire DTOs for the lumen-tv server (`../lumen-tv/src/http/`).
+ *
+ * Decoded with `ignoreUnknownKeys = true`: additive server fields must never
+ * break the client. Never send unknown query keys (`deny_unknown_fields`
+ * → 400): query builders live in [LumenApi] and only emit known keys.
+ */
+
+@Serializable
+data class PairStart(
+    val device_code: String,
+    val user_code: String,
+    /** May be "/pair" when the Host header was unsafe; resolve against serverUrl. */
+    val verify_url: String,
+    val expires_in: Long,
+    val interval: Long,
+)
+
+/** Discriminated on `status` (`pending`|`approved`). */
+@Serializable
+sealed class PairPoll {
+    @Serializable
+    @SerialName("pending")
+    data class Pending(val interval: Long) : PairPoll()
+
+    @Serializable
+    @SerialName("approved")
+    data class Approved(
+        val device_id: Long,
+        val device_name: String,
+        val device_token: String,
+    ) : PairPoll()
+}
+
+@Serializable
+data class Me(
+    val device_id: Long,
+    val device_name: String,
+    val accounts: List<MeAccount> = emptyList(),
+    val item_count: Long = 0,
+)
+
+@Serializable
+data class MeAccount(
+    val id: Long,
+    val provider: String,
+    val email: String? = null,
+    /** Raw wire string (`ok|syncing|needs_relink`); map via [accountStatus]. */
+    val status: String = "unknown",
+)
+
+enum class AccountStatus {
+    Ok,
+    Syncing,
+    NeedsRelink,
+    Unknown,
+}
+
+/** Server emits `ok|syncing|needs_relink`; anything else is [AccountStatus.Unknown]. */
+fun MeAccount.accountStatus(): AccountStatus = when (status) {
+    "ok" -> AccountStatus.Ok
+    "syncing" -> AccountStatus.Syncing
+    "needs_relink" -> AccountStatus.NeedsRelink
+    else -> AccountStatus.Unknown
+}
+
+@Serializable
+data class SlideItem(
+    val id: Long,
+    val width: Long? = null,
+    val height: Long? = null,
+    /** Milliseconds since epoch; render with [tz_offset], never device zone. */
+    val taken_at: Long,
+    /** Milliseconds east of UTC. */
+    val tz_offset: Long,
+    val location: String? = null,
+    /** Always `/v1/media/{id}/image?size=`; resolve against baseUrl. */
+    val image_url: String,
+)
+
+@Serializable
+data class Slide(
+    val position: Long,
+    val total: Long,
+    val item: SlideItem,
+)
+
+@Serializable
+data class PeekEntry(
+    val position: Long,
+    val item: SlideItem,
+)
+
+@Serializable
+data class Peek(
+    val total: Long,
+    val items: List<PeekEntry> = emptyList(),
+)
+
+@Serializable
+data class ApiErrorEnvelope(val error: ApiErrorBody)
+
+@Serializable
+data class ApiErrorBody(
+    val code: String,
+    val message: String = "",
+)

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bearer token must never land in cloud backup. -->
+<full-backup-content>
+    <exclude
+        domain="file"
+        path="datastore/lumen_session.preferences_pb" />
+</full-backup-content>

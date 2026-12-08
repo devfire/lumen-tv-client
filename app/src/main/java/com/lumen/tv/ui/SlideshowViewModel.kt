@@ -1,0 +1,393 @@
+package com.lumen.tv.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.lumen.tv.data.AccountStatus
+import com.lumen.tv.data.ApiResult
+import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.PeekEntry
+import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.Slide
+import com.lumen.tv.data.accountStatus
+import com.lumen.tv.data.isTransient
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Capped reconnect backoff: 5 → 10 → 20 → 60 s, reset on success. */
+fun reconnectDelayMs(attempt: Int): Long = when {
+    attempt <= 0 -> 5_000L
+    attempt == 1 -> 10_000L
+    attempt == 2 -> 20_000L
+    else -> 60_000L
+}
+
+data class SlideshowUiState(
+    val slide: Slide? = null,
+    val loading: Boolean = true,
+    val reconnecting: Boolean = false,
+    val empty: Boolean = false,
+    val relinkBanner: Boolean = false,
+    val notice: String? = null,
+    val playing: Boolean = true,
+    val sizeBucket: String = com.lumen.tv.data.DEFAULT_SIZE,
+    /** Bump to make the screen re-request the same image after a transient load failure. */
+    val imageRetryNonce: Int = 0,
+)
+
+private const val PEEK_N = 2
+private const val FALLBACK_SIZE = "720p"
+
+/**
+ * Fullscreen slideshow: countdown starts when the image renders, transient
+ * loss never leaves the screen, quality demotion only on decode/memory
+ * failure (never on HTTP errors).
+ *
+ * [prefetch] is injected (Screen wires Coil): keeps this ViewModel
+ * context-free and unit-testable.
+ */
+class SlideshowViewModel(
+    private val api: LumenApi,
+    private val sessionStore: SessionStore,
+    private val prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val onUnauthorized: () -> Unit = {},
+) : ViewModel() {
+    private val _state = MutableStateFlow(SlideshowUiState())
+    val state: StateFlow<SlideshowUiState> = _state.asStateFlow()
+
+    private var advanceJob: Job? = null
+    private var prefetchJob: Job? = null
+    private var loadGen = 0
+    private var failures = 0
+    private var imageRetried = false
+    private var started = false
+
+    fun start() {
+        if (started) return
+        started = true
+        viewModelScope.launch {
+            val session = withContext(io) { sessionStore.session.first() }
+            _state.update {
+                it.copy(sizeBucket = session.sizeBucket, playing = true)
+            }
+            enter(session.position, session.sizeBucket)
+        }
+    }
+
+    fun next() = move { pos -> api.slideNext(pos, _state.value.sizeBucket) }
+
+    fun prev() {
+        val gen = ++loadGen
+        cancelInFlight()
+        viewModelScope.launch {
+            val pos = _state.value.slide?.position
+            fetch(apiCall = { api.slidePrev(pos, _state.value.sizeBucket) }, gen = gen, allowRefetch = true)
+        }
+    }
+
+    fun togglePlay() {
+        val playing = !_state.value.playing
+        _state.update { it.copy(playing = playing) }
+        if (playing) scheduleAdvance() else advanceJob?.cancel()
+    }
+
+    /** Coil `onSuccess`: persist, warm the TV-local cache, start countdown. */
+    fun onImageRendered() {
+        val slide = _state.value.slide ?: return
+        viewModelScope.launch(io) { sessionStore.setPosition(slide.position) }
+        failures = 0
+        imageRetried = false
+        _state.update { it.copy(reconnecting = false, loading = false) }
+        launchPrefetch(slide.position)
+        scheduleAdvance()
+    }
+
+    /** Coil `onError` with an HTTP status (body unavailable to the loader). */
+    fun onImageHttpError(status: Int) {
+        when (status) {
+            401 -> signOut()
+            404 -> skipBroken("Photo unavailable — skipped")
+            409 -> { // Only /v1/media/{id}/image emits needs_relink.
+                _state.update { it.copy(relinkBanner = true) }
+                skipBroken("Account needs relink — skipped")
+            }
+            else -> retrySameImage()
+        }
+    }
+
+    /** Coil `onError` with a non-HTTP failure (offline, timeout): retry the same image. */
+    fun onImageNetworkError() = retrySameImage()
+
+    /** Decode/`OutOfMemoryError`: demote to 720p once, never on HTTP errors. */
+    fun onImageDecodeFailure() {
+        if (_state.value.sizeBucket == FALLBACK_SIZE || imageRetried) {
+            skipBroken("Photo could not be shown — skipped")
+            return
+        }
+        imageRetried = true
+        _state.update {
+            it.copy(
+                sizeBucket = FALLBACK_SIZE,
+                notice = "Reduced image quality to fit this TV",
+            )
+        }
+        viewModelScope.launch(io) { sessionStore.setSizeBucket(FALLBACK_SIZE) }
+        refetchCurrentAt(FALLBACK_SIZE)
+    }
+
+    fun dismissNotice() {
+        _state.update { it.copy(notice = null) }
+    }
+
+    // --- internals ---
+
+    private suspend fun enter(storedPosition: Long?, sizeBucket: String) {
+        var attempt = 0
+        while (true) {
+            when (val me = withContext(io) { api.me() }) {
+                is ApiResult.Ok -> {
+                    if (me.value.item_count == 0L) {
+                        _state.update { it.copy(loading = false, empty = true) }
+                        return
+                    }
+                    _state.update {
+                        it.copy(
+                            relinkBanner = me.value.accounts.any { a ->
+                                a.accountStatus() == AccountStatus.NeedsRelink
+                            },
+                        )
+                    }
+                    val resumeFrom = if (storedPosition == null || storedPosition == 0L) {
+                        null
+                    } else {
+                        storedPosition - 1
+                    }
+                    fetch(
+                        apiCall = { api.slideNext(resumeFrom, sizeBucket) },
+                        gen = ++loadGen,
+                        allowRefetch = true,
+                    )
+                    return
+                }
+                is ApiResult.Http -> {
+                    if (me.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
+                        signOut()
+                        return
+                    }
+                    if (!me.isTransient()) {
+                        _state.update { it.copy(loading = false, empty = true) }
+                        return
+                    }
+                    _state.update { it.copy(reconnecting = true, loading = false) }
+                    delay(retryAfterOrBackoff(me.retryAfterSecs, attempt++))
+                }
+                is ApiResult.Network -> {
+                    _state.update { it.copy(reconnecting = true, loading = false) }
+                    delay(retryAfterOrBackoff(null, attempt++))
+                }
+            }
+        }
+    }
+
+    private fun move(call: (Long?) -> ApiResult<Slide>) {
+        val gen = ++loadGen
+        cancelInFlight()
+        viewModelScope.launch {
+            fetch(apiCall = { call(_state.value.slide?.position) }, gen = gen, allowRefetch = true)
+        }
+    }
+
+    private suspend fun fetch(
+        apiCall: suspend () -> ApiResult<Slide>,
+        gen: Int,
+        allowRefetch: Boolean,
+    ) {
+        _state.update { it.copy(loading = it.slide == null) }
+        var attempt = 0
+        var refetchLeft = if (allowRefetch) 1 else 0
+        while (gen == loadGen) {
+            when (val res = withContext(io) { apiCall() }) {
+                is ApiResult.Ok -> {
+                    if (gen != loadGen) return
+                    failures = 0
+                    _state.update {
+                        it.copy(
+                            slide = res.value,
+                            loading = true, // Image still rendering; timer starts onSuccess.
+                            reconnecting = false,
+                            empty = res.value.total == 0L,
+                        )
+                    }
+                    return
+                }
+                is ApiResult.Http -> {
+                    if (res.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
+                        signOut()
+                        return
+                    }
+                    if (res.code is com.lumen.tv.data.ApiErrorCode.NotFound && refetchLeft > 0) {
+                        refetchLeft--
+                        // Order shifts as syncs add/remove photos; restart once.
+                        when (val retry = withContext(io) { api.slideNext(null, _state.value.sizeBucket) }) {
+                            is ApiResult.Ok -> {
+                                if (gen != loadGen) return
+                                failures = 0
+                                _state.update {
+                                    it.copy(slide = retry.value, loading = true, reconnecting = false)
+                                }
+                                return
+                            }
+                            // A transient refetch failure is not an empty library:
+                            // fall through to the reconnect loop below.
+                            is ApiResult.Network -> {
+                                _state.update { it.copy(reconnecting = true, loading = false) }
+                                delay(retryAfterOrBackoff(null, attempt++))
+                                continue
+                            }
+                            is ApiResult.Http -> {
+                                if (retry.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
+                                    signOut()
+                                    return
+                                }
+                                if (retry.isTransient() || retry.code is com.lumen.tv.data.ApiErrorCode.RateLimited) {
+                                    _state.update { it.copy(reconnecting = true, loading = false) }
+                                    delay(retryAfterOrBackoff(retry.retryAfterSecs, attempt++))
+                                    continue
+                                }
+                                _state.update { it.copy(loading = false, empty = true) }
+                                return
+                            }
+                        }
+                    }
+                    if (res.code is com.lumen.tv.data.ApiErrorCode.RateLimited) {
+                        _state.update { it.copy(reconnecting = true, loading = false) }
+                        delay((res.retryAfterSecs ?: 5).coerceAtLeast(1) * 1000)
+                    } else if (!res.isTransient()) {
+                        _state.update { it.copy(loading = false, empty = true) }
+                        return
+                    } else {
+                        _state.update { it.copy(reconnecting = true, loading = false) }
+                        delay(retryAfterOrBackoff(res.retryAfterSecs, attempt++))
+                    }
+                }
+                is ApiResult.Network -> {
+                    _state.update { it.copy(reconnecting = true, loading = false) }
+                    delay(retryAfterOrBackoff(null, attempt++))
+                }
+            }
+        }
+    }
+
+    private fun launchPrefetch(position: Long) {
+        prefetchJob?.cancel()
+        val bucket = _state.value.sizeBucket
+        val gen = loadGen
+        prefetchJob = viewModelScope.launch(io) {
+            when (val peek = api.peek(position, PEEK_N, bucket)) {
+                is ApiResult.Ok -> if (gen == loadGen) prefetch(peek.value.items, bucket)
+                else -> Unit // Swallowed: never blocks the current slide.
+            }
+        }
+    }
+
+    private fun scheduleAdvance() {
+        advanceJob?.cancel()
+        val slide = _state.value.slide ?: return
+        if (slide.total == 0L || !_state.value.playing) return
+        advanceJob = viewModelScope.launch {
+            val interval = withContext(io) {
+                sessionStore.session.first().intervalSecs.coerceIn(5, 120)
+            }
+            delay(interval * 1000L)
+            move { pos -> api.slideNext(pos, _state.value.sizeBucket) }
+        }
+    }
+
+    /**
+     * Transient image-load failure (5xx/IOException): keep the current slide
+     * and re-request the *same* image with capped backoff — bumping
+     * [SlideshowUiState.imageRetryNonce] makes the screen rebuild its Coil
+     * request. Never advances, never demotes quality.
+     */
+    private fun retrySameImage() {
+        val gen = ++loadGen
+        cancelInFlight()
+        _state.update { it.copy(reconnecting = true) }
+        viewModelScope.launch {
+            delay(reconnectDelayMs(failures))
+            if (gen != loadGen) return@launch
+            failures++
+            _state.update { it.copy(imageRetryNonce = it.imageRetryNonce + 1) }
+        }
+    }
+
+    /**
+     * Re-fetch the *current* slide at [size] after a decode failure: `prev`
+     * with `position + 1` wraps back onto the same entry, and the server
+     * rebuilds its `image_url` at the new bucket.
+     */
+    private fun refetchCurrentAt(size: String) {
+        val slide = _state.value.slide ?: return
+        val gen = ++loadGen
+        cancelInFlight()
+        viewModelScope.launch {
+            val beforeCurrent = if (slide.total > 0) (slide.position + 1) % slide.total else slide.position
+            when (val res = withContext(io) { api.slidePrev(beforeCurrent, size) }) {
+                is ApiResult.Ok -> {
+                    if (gen != loadGen) return@launch
+                    failures = 0
+                    _state.update { it.copy(slide = res.value, loading = true, reconnecting = false) }
+                }
+                is ApiResult.Http -> {
+                    if (res.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) signOut() else retrySameImage()
+                }
+                is ApiResult.Network -> retrySameImage()
+            }
+        }
+    }
+
+    private fun skipBroken(notice: String) {
+        _state.update { it.copy(notice = notice) }
+        next()
+    }
+
+    private fun signOut() {
+        viewModelScope.launch(io) { sessionStore.clearToken() }
+        cancelInFlight()
+        onUnauthorized()
+    }
+
+    private fun cancelInFlight() {
+        advanceJob?.cancel()
+        prefetchJob?.cancel()
+    }
+
+    private fun retryAfterOrBackoff(retryAfterSecs: Long?, attempt: Int): Long =
+        if (retryAfterSecs != null) retryAfterSecs.coerceAtLeast(1) * 1000
+        else reconnectDelayMs(attempt)
+
+    companion object {
+        fun factory(
+            api: LumenApi,
+            store: SessionStore,
+            prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
+            onUnauthorized: () -> Unit,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                SlideshowViewModel(api, store, prefetch, onUnauthorized = onUnauthorized)
+            }
+        }
+    }
+}

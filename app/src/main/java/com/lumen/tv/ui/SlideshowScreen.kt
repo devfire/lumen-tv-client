@@ -1,0 +1,204 @@
+package com.lumen.tv.ui
+
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.tv.material3.Button
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.network.HttpException
+import com.lumen.tv.data.ImageRequests
+import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.PeekEntry
+import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.captureTime
+import java.time.format.DateTimeFormatter
+
+private val DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
+
+/**
+ * Fullscreen playback. The advance countdown starts in `onSuccess` (never on
+ * a fixed tick); any D-pad key cancels in-flight peek/prefetch via the VM.
+ *
+ * Prefetch and display share [ImageRequests], so a prefetched entry is a
+ * memory/disk cache hit on display.
+ */
+@Composable
+fun SlideshowScreen(
+    api: LumenApi,
+    store: SessionStore,
+    onUnauthorized: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val focus = remember { FocusRequester() }
+    val config = LocalConfiguration.current
+    val density = LocalDensity.current
+    val screenW = with(density) { config.screenWidthDp.dp.roundToPx() }
+    val screenH = with(density) { config.screenHeightDp.dp.roundToPx() }
+    val imageLoader = remember(context) { SingletonImageLoader.get(context) }
+
+    val prefetch: (List<PeekEntry>, String) -> Unit = remember(api, screenW, screenH) {
+        { entries, _ ->
+            entries.forEach { entry ->
+                imageLoader.enqueue(
+                    ImageRequests.prefetch(
+                        context,
+                        api.resolve(entry.item.image_url),
+                        screenW,
+                        screenH,
+                    ),
+                )
+            }
+        }
+    }
+    val vm: SlideshowViewModel = viewModel(
+        key = api.baseUrl.toString(),
+        factory = SlideshowViewModel.factory(api, store, prefetch, onUnauthorized),
+    )
+    val state by vm.state.collectAsState()
+
+    // Otherwise the TV screensaver/sleep timer covers the slideshow.
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
+    LaunchedEffect(Unit) {
+        vm.start()
+        try {
+            focus.requestFocus()
+        } catch (_: IllegalStateException) {
+        }
+    }
+
+    val slide = state.slide
+    val request = remember(slide?.item?.image_url, state.sizeBucket, state.imageRetryNonce, screenW, screenH) {
+        slide?.let {
+            ImageRequests.display(context, api.resolve(it.item.image_url), screenW, screenH)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(focus)
+            .onKeyEvent { event ->
+                if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) {
+                    return@onKeyEvent false
+                }
+                when (event.key) {
+                    Key.DirectionRight, Key.MediaNext, Key.MediaStepForward -> {
+                        vm.next(); true
+                    }
+                    Key.DirectionLeft, Key.MediaPrevious, Key.MediaStepBackward -> {
+                        vm.prev(); true
+                    }
+                    Key.DirectionCenter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                        if (event.nativeKeyEvent.isLongPress) {
+                            onOpenSettings()
+                        } else {
+                            vm.togglePlay()
+                        }
+                        true
+                    }
+                    Key.Menu -> {
+                        onOpenSettings(); true
+                    }
+                    else -> false
+                }
+            },
+    ) {
+        if (state.empty) {
+            Centered("No photos yet — sync in admin UI")
+        } else if (slide != null && request != null) {
+            AsyncImage(
+                model = request,
+                contentDescription = "Slideshow photo",
+                modifier = Modifier.fillMaxSize(),
+                imageLoader = imageLoader,
+                contentScale = ContentScale.Fit,
+                onSuccess = { vm.onImageRendered() },
+                onError = { err ->
+                    // Only genuine decode/memory failures may demote quality;
+                    // HTTP errors branch on status, I/O errors retry the same image.
+                    when (val t = err.result.throwable) {
+                        is HttpException -> vm.onImageHttpError(t.response.code)
+                        is java.io.IOException -> vm.onImageNetworkError()
+                        else -> vm.onImageDecodeFailure()
+                    }
+                },
+            )
+            // Overlay: position + capture date/location.
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).padding(32.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("${slide.position + 1} / ${slide.total}")
+                val item = slide.item
+                val text = buildString {
+                    append(captureTime(item.taken_at, item.tz_offset).format(DATE_FMT))
+                    item.location?.let { append(" • $it") }
+                }
+                Text(text)
+            }
+            if (state.relinkBanner) {
+                Text(
+                    "Account needs relink — open server admin page",
+                    modifier = Modifier.align(Alignment.TopCenter).padding(32.dp),
+                )
+            }
+            state.notice?.let {
+                Row(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(32.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(it)
+                    Button(onClick = vm::dismissNotice) { Text("OK") }
+                }
+            }
+            if (state.reconnecting) {
+                Text("Reconnecting…", modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+            }
+            if (!state.playing) {
+                Text("Paused", modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+            }
+        } else {
+            Centered(if (state.reconnecting) "Reconnecting…" else "Loading…")
+        }
+    }
+}
+
+@Composable
+private fun Centered(text: String) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text(text, style = MaterialTheme.typography.headlineSmall)
+    }
+}

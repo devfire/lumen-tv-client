@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LAN server is plain HTTP on a runtime user-entered IP: domain-config
+     cannot express it, and on API 24+ the NSC overrides
+     usesCleartextTraffic, so allow cleartext at the base config. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
