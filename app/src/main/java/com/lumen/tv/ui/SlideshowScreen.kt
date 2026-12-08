@@ -60,8 +60,10 @@ private val OverscanPadding = 48.dp
 fun SlideshowScreen(
     api: LumenApi,
     store: SessionStore,
+    albumId: Long? = null,
     onUnauthorized: () -> Unit,
     onOpenSettings: () -> Unit,
+    onBackToAlbums: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -87,8 +89,8 @@ fun SlideshowScreen(
         }
     }
     val vm: SlideshowViewModel = viewModel(
-        key = api.baseUrl.toString(),
-        factory = SlideshowViewModel.factory(api, store, prefetch, onUnauthorized),
+        key = api.baseUrl.toString() + "#" + (albumId?.toString() ?: "all"),
+        factory = SlideshowViewModel.factory(api, store, albumId, prefetch, onUnauthorized),
     )
     val state by vm.state.collectAsState()
 
@@ -139,12 +141,25 @@ fun SlideshowScreen(
                     Key.Menu -> {
                         onOpenSettings(); true
                     }
+                    Key.Back, Key.Escape -> {
+                        onBackToAlbums(); true
+                    }
                     else -> false
                 }
             },
     ) {
         if (state.empty) {
-            Centered("No photos yet — sync in admin UI")
+            Column(
+                modifier = Modifier.fillMaxSize().padding(OverscanPadding),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    if (albumId == null) "No photos yet — sync in admin UI" else "This album has no photos",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Button(onClick = onBackToAlbums) { Text("Pick another album") }
+            }
         } else if (slide != null && request != null) {
             AsyncImage(
                 model = request,

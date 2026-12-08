@@ -103,6 +103,25 @@ data class Peek(
 )
 
 @Serializable
+data class Album(
+    val id: Long,
+    val account_id: Long,
+    /** Null when the provider sent no title. */
+    val title: String? = null,
+    /** Slideshow-visible photos (eligible, deduplicated). */
+    val item_count: Long = 0,
+    val provider_item_count: Long = 0,
+    /** `/v1/media/{id}/image?size=720p` when the album has eligible photos. */
+    val cover_image_url: String? = null,
+)
+
+@Serializable
+data class Albums(
+    val albums: List<Album> = emptyList(),
+)
+
+
+@Serializable
 data class ApiErrorEnvelope(val error: ApiErrorBody)
 
 @Serializable

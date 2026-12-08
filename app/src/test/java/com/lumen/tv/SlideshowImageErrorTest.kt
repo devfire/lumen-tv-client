@@ -77,11 +77,12 @@ class SlideshowImageErrorTest {
               |"image_url":"/v1/media/$pos/image?size=1080p"}}""".trimMargin(),
         )
 
-    private fun vm(): SlideshowViewModel {
+    private fun vm(albumId: Long? = null): SlideshowViewModel {
         val api = LumenApi(server.url("/"), OkHttpClient())
         return SlideshowViewModel(
             api,
             store,
+            albumId = albumId,
             io = Dispatchers.Main,
             onUnauthorized = { unauthorized = true },
         )
@@ -193,6 +194,21 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun albumSlideshowSendsAlbumId() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(slide(0))
+        val viewModel = vm(albumId = 7)
+        viewModel.start()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals("/v1/me", server.takeRequest().path)
+        val nextPath = server.takeRequest().path!!
+        assertTrue(nextPath.startsWith("/v1/slideshow/next?"))
+        assertTrue(nextPath.contains("album_id=7"))
+    }
+
     fun image401SignsOut() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         store.setPairing("tok", 1, "T")

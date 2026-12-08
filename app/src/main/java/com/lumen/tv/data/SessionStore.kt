@@ -21,6 +21,8 @@ data class Session(
     val deviceName: String? = null,
     /** Null/0 → start from beginning; else resume from `position - 1`. */
     val position: Long? = null,
+    /** Last album picked on the picker; null = whole library. Highlight only — route carries the pick. */
+    val albumId: Long? = null,
     val sizeBucket: String = DEFAULT_SIZE,
     val intervalSecs: Int = 5,
 )
@@ -47,6 +49,7 @@ class SessionStore(
             deviceId = p[Keys.DeviceId],
             deviceName = p[Keys.DeviceName],
             position = p[Keys.Position],
+            albumId = p[Keys.AlbumId],
             sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
             intervalSecs = p[Keys.IntervalSecs] ?: 5,
         )
@@ -78,10 +81,18 @@ class SessionStore(
     suspend fun setPosition(position: Long) {
         store.edit { it[Keys.Position] = position }
     }
-
     suspend fun setIntervalSecs(secs: Int) {
         store.edit { it[Keys.IntervalSecs] = secs.coerceIn(5, 120) }
     }
+
+    /** Record the pick; a different album invalidates the stored whole-order position. */
+    suspend fun setAlbumId(albumId: Long?) {
+        store.edit {
+            if (it[Keys.AlbumId] != albumId) it.remove(Keys.Position)
+            if (albumId == null) it.remove(Keys.AlbumId) else it[Keys.AlbumId] = albumId
+        }
+    }
+
 
     suspend fun setSizeBucket(bucket: String) {
         store.edit { it[Keys.SizeBucket] = bucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE }
@@ -105,6 +116,7 @@ class SessionStore(
         val DeviceId = longPreferencesKey("device_id")
         val DeviceName = stringPreferencesKey("device_name")
         val Position = longPreferencesKey("position")
+        val AlbumId = longPreferencesKey("album_id")
         val SizeBucket = stringPreferencesKey("size_bucket")
         val IntervalSecs = intPreferencesKey("interval_secs")
     }

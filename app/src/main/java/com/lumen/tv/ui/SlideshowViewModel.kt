@@ -60,6 +60,7 @@ private const val FALLBACK_SIZE = "720p"
 class SlideshowViewModel(
     private val api: LumenApi,
     private val sessionStore: SessionStore,
+    private val albumId: Long? = null,
     private val prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onUnauthorized: () -> Unit = {},
@@ -86,14 +87,14 @@ class SlideshowViewModel(
         }
     }
 
-    fun next() = move { pos -> api.slideNext(pos, _state.value.sizeBucket) }
+    fun next() = move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
 
     fun prev() {
         val gen = ++loadGen
         cancelInFlight()
         viewModelScope.launch {
             val pos = _state.value.slide?.position
-            fetch(apiCall = { api.slidePrev(pos, _state.value.sizeBucket) }, gen = gen, allowRefetch = true)
+            fetch(apiCall = { api.slidePrev(pos, _state.value.sizeBucket, albumId) }, gen = gen, allowRefetch = true)
         }
     }
 
@@ -158,7 +159,7 @@ class SlideshowViewModel(
         while (true) {
             when (val me = withContext(io) { api.me() }) {
                 is ApiResult.Ok -> {
-                    if (me.value.item_count == 0L) {
+                    if (me.value.item_count == 0L && albumId == null) {
                         _state.update { it.copy(loading = false, empty = true) }
                         return
                     }
@@ -175,7 +176,7 @@ class SlideshowViewModel(
                         storedPosition - 1
                     }
                     fetch(
-                        apiCall = { api.slideNext(resumeFrom, sizeBucket) },
+                        apiCall = { api.slideNext(resumeFrom, sizeBucket, albumId) },
                         gen = ++loadGen,
                         allowRefetch = true,
                     )
@@ -240,7 +241,7 @@ class SlideshowViewModel(
                     if (res.code is com.lumen.tv.data.ApiErrorCode.NotFound && refetchLeft > 0) {
                         refetchLeft--
                         // Order shifts as syncs add/remove photos; restart once.
-                        when (val retry = withContext(io) { api.slideNext(null, _state.value.sizeBucket) }) {
+                        when (val retry = withContext(io) { api.slideNext(null, _state.value.sizeBucket, albumId) }) {
                             is ApiResult.Ok -> {
                                 if (gen != loadGen) return
                                 failures = 0
@@ -295,7 +296,7 @@ class SlideshowViewModel(
         val bucket = _state.value.sizeBucket
         val gen = loadGen
         prefetchJob = viewModelScope.launch(io) {
-            when (val peek = api.peek(position, PEEK_N, bucket)) {
+            when (val peek = api.peek(position, PEEK_N, bucket, albumId)) {
                 is ApiResult.Ok -> if (gen == loadGen) prefetch(peek.value.items, bucket)
                 else -> Unit // Swallowed: never blocks the current slide.
             }
@@ -311,7 +312,7 @@ class SlideshowViewModel(
                 sessionStore.session.first().intervalSecs.coerceIn(5, 120)
             }
             delay(interval * 1000L)
-            move { pos -> api.slideNext(pos, _state.value.sizeBucket) }
+            move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
         }
     }
 
@@ -344,7 +345,7 @@ class SlideshowViewModel(
         cancelInFlight()
         viewModelScope.launch {
             val beforeCurrent = if (slide.total > 0) (slide.position + 1) % slide.total else slide.position
-            when (val res = withContext(io) { api.slidePrev(beforeCurrent, size) }) {
+            when (val res = withContext(io) { api.slidePrev(beforeCurrent, size, albumId) }) {
                 is ApiResult.Ok -> {
                     if (gen != loadGen) return@launch
                     failures = 0
@@ -382,11 +383,12 @@ class SlideshowViewModel(
         fun factory(
             api: LumenApi,
             store: SessionStore,
+            albumId: Long? = null,
             prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
             onUnauthorized: () -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SlideshowViewModel(api, store, prefetch, onUnauthorized = onUnauthorized)
+                SlideshowViewModel(api, store, albumId, prefetch, onUnauthorized = onUnauthorized)
             }
         }
     }

@@ -158,6 +158,33 @@ class LumenApiTest {
     }
 
     @Test
+    fun albumsParsesWireNames() {
+        server.enqueue(
+            json(
+                """{"albums":[{"id":7,"account_id":2,"title":"Holidays","item_count":12,
+                   |"provider_item_count":15,"cover_image_url":"/v1/media/3/image?size=720p","future":1},
+                   |{"id":8,"account_id":2,"title":null,"item_count":0,"provider_item_count":0,"cover_image_url":null}]}""".trimMargin(),
+            ),
+        )
+        val albums = (api.albums() as ApiResult.Ok<com.lumen.tv.data.Albums>).value.albums
+        assertEquals(2, albums.size)
+        assertEquals("Holidays", albums[0].title)
+        assertEquals(12L, albums[0].item_count)
+        assertEquals("/v1/media/3/image?size=720p", albums[0].cover_image_url)
+        assertNull(albums[1].title)
+        assertEquals("/v1/albums", server.takeRequest().path)
+    }
+
+    @Test
+    fun slideNextWithAlbumSendsAlbumId() {
+        server.enqueue(json("""{"position":0,"total":1,"item":{"id":1,"taken_at":1,"tz_offset":0,"image_url":"/x"}}"""))
+        api.slideNext(null, albumId = 7)
+        val path = server.takeRequest().path!!
+        assertTrue(path.contains("album_id=7"))
+        assertTrue(!path.contains("position="))
+    }
+
+    @Test
     fun peekClampsN() {
         server.enqueue(json("""{"total":5,"items":[]}"""))
         api.peek(3, n = 99)

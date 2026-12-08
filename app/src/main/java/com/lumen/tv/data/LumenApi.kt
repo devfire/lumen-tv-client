@@ -26,10 +26,11 @@ const val DEFAULT_PEEK_N = 3
 const val MAX_PEEK_N = 8
 
 /**
- * Thin OkHttp wrapper over the TV API. Album picker is deferred: slideshow
- * calls never send `album_id`; the server defaults to the whole library.
+ * Thin OkHttp wrapper over the TV API. Slideshow calls send `album_id`
+ * only when an album is picked; omitted, the server defaults to the
+ * whole library.
  *
- * Query discipline: only send `position` when non-null, `size` from
+ * Query discipline: only send `position`/`album_id` when non-null, `size` from
  * [SizeBuckets], `n` clamped to [MAX_PEEK_N]. Never send unknown keys
  * (`deny_unknown_fields` → 400).
  */
@@ -55,14 +56,16 @@ class LumenApi(
 
     fun me(): ApiResult<Me> = getJson("/v1/me")
 
-    fun slideNext(position: Long?, size: String = DEFAULT_SIZE): ApiResult<Slide> =
-        getJson("/v1/slideshow/next", slideParams(position, size))
+    fun albums(): ApiResult<Albums> = getJson("/v1/albums")
 
-    fun slidePrev(position: Long?, size: String = DEFAULT_SIZE): ApiResult<Slide> =
-        getJson("/v1/slideshow/prev", slideParams(position, size))
+    fun slideNext(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+        getJson("/v1/slideshow/next", slideParams(position, size, albumId))
 
-    fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: String = DEFAULT_SIZE): ApiResult<Peek> {
-        val params = slideParams(position, size).toMutableList()
+    fun slidePrev(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+        getJson("/v1/slideshow/prev", slideParams(position, size, albumId))
+
+    fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Peek> {
+        val params = slideParams(position, size, albumId).toMutableList()
         params += "n" to n.coerceIn(1, MAX_PEEK_N).toString()
         return getJson("/v1/slideshow/peek", params)
     }
@@ -152,9 +155,10 @@ class LumenApi(
         return b.build()
     }
 
-    private fun slideParams(position: Long?, size: String): List<Pair<String, String>> {
+    private fun slideParams(position: Long?, size: String, albumId: Long? = null): List<Pair<String, String>> {
         val params = mutableListOf("size" to (size.takeIf { it in SizeBuckets } ?: DEFAULT_SIZE))
         if (position != null) params += "position" to position.toString()
+        if (albumId != null) params += "album_id" to albumId.toString()
         return params
     }
 
