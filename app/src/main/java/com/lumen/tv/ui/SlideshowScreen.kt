@@ -21,10 +21,14 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.tv.material3.Button
@@ -41,6 +45,9 @@ import com.lumen.tv.data.captureTime
 import java.time.format.DateTimeFormatter
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
+
+/** TVs crop ~5% at the edges (overscan); 48dp keeps overlays in the safe area. */
+private val OverscanPadding = 48.dp
 
 /**
  * Fullscreen playback. The advance countdown starts in `onSuccess` (never on
@@ -158,26 +165,34 @@ fun SlideshowScreen(
             )
             // Overlay: position + capture date/location.
             Column(
-                modifier = Modifier.align(Alignment.BottomStart).padding(32.dp),
+                modifier = Modifier.align(Alignment.BottomStart).padding(OverscanPadding),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("${slide.position + 1} / ${slide.total}")
+                // Shadow keeps white text legible over bright photos.
+                val captionStyle = TextStyle(
+                    shadow = Shadow(
+                        color = Color.Black,
+                        offset = Offset(0f, 2f),
+                        blurRadius = 6f,
+                    ),
+                )
+                Text("${slide.position + 1} / ${slide.total}", style = captionStyle)
                 val item = slide.item
                 val text = buildString {
                     append(captureTime(item.taken_at, item.tz_offset).format(DATE_FMT))
                     item.location?.let { append(" • $it") }
                 }
-                Text(text)
+                Text(text, style = captionStyle)
             }
             if (state.relinkBanner) {
                 Text(
                     "Account needs relink — open server admin page",
-                    modifier = Modifier.align(Alignment.TopCenter).padding(32.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(OverscanPadding),
                 )
             }
             state.notice?.let {
                 Row(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(32.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).padding(OverscanPadding),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(it)
@@ -185,10 +200,10 @@ fun SlideshowScreen(
                 }
             }
             if (state.reconnecting) {
-                Text("Reconnecting…", modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+                Text("Reconnecting…", modifier = Modifier.align(Alignment.TopEnd).padding(OverscanPadding))
             }
             if (!state.playing) {
-                Text("Paused", modifier = Modifier.align(Alignment.TopEnd).padding(32.dp))
+                Text("Paused", modifier = Modifier.align(Alignment.TopEnd).padding(OverscanPadding))
             }
         } else {
             Centered(if (state.reconnecting) "Reconnecting…" else "Loading…")
