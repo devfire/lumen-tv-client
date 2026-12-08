@@ -2,20 +2,16 @@ package com.lumen.tv.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -68,17 +64,11 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
             }
         }
 
-        BasicTextField(
+        ServerUrlField(
+            label = "Server address (http://192.168.x.x:8080)",
             value = state.manualUrl,
             onValueChange = vm::onManualUrlChange,
             modifier = Modifier.fillMaxWidth(),
-            decorationBox = { inner ->
-                Column {
-                    Text("Server address (http://192.168.x.x:8080)")
-                    Spacer(Modifier.height(4.dp))
-                    inner()
-                }
-            },
         )
 
         Button(
@@ -88,6 +78,6 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
             Text(if (state.connecting) "Connecting…" else "Connect")
         }
 
-        state.error?.let { Text(it) }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

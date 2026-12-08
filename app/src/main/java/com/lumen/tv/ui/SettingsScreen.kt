@@ -3,12 +3,9 @@ package com.lumen.tv.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,17 +40,11 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
     ) {
         Text("Settings", style = MaterialTheme.typography.headlineMedium)
 
-        BasicTextField(
+        ServerUrlField(
+            label = "Server URL",
             value = state.serverUrl,
             onValueChange = vm::onUrlChange,
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
-            decorationBox = { inner ->
-                Column {
-                    Text("Server URL")
-                    Spacer(Modifier.height(4.dp))
-                    inner()
-                }
-            },
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -75,7 +66,7 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
             }
         }
 
-        state.error?.let { Text(it) }
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = vm::save, enabled = !state.saving) {
