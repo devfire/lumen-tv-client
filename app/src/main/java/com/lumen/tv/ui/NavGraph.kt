@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -16,6 +17,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lumen.tv.LumenApp
 import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.Session
 
 object Routes {
     const val SERVER = "server"
@@ -34,6 +36,20 @@ object Routes {
         "$SLIDESHOW?albumId=${albumId ?: -1L}&start=$start"
 }
 
+internal fun initialRouteFor(session: Session): String = when {
+    session.serverUrl.isEmpty() -> Routes.SERVER
+    session.deviceToken == null -> Routes.PAIRING
+    else -> Routes.ALBUMS
+}
+
+/** Navigate across an auth boundary, wiping every prior screen from the back stack. */
+internal fun NavController.navigateClearingBackStack(route: String) {
+    navigate(route) {
+        popUpTo(graph.id) { inclusive = true }
+        launchSingleTop = true
+    }
+}
+
 /** Entry routing: no server URL or no token → setup/pairing, else the album picker. */
 @Composable
 fun NavGraph(app: LumenApp) {
@@ -46,19 +62,16 @@ fun NavGraph(app: LumenApp) {
     // The auth interceptor reads a synchronous in-memory token snapshot;
     // on a cold start it is empty until refreshed from DataStore. An API
     // call made before that would 401 and clear the persisted token, so
-    // no screen (and no API call) may compose until the refresh lands.
+    // no screen (and no API call) may compose until the initial refresh lands.
+    // Subsequent writes (setPairing, clearToken, setServerUrl) update the
+    // in-memory cache synchronously in SessionStore, so we only gate cold start.
     var tokenReady by remember { mutableStateOf(false) }
-    LaunchedEffect(loaded.deviceToken) {
-        tokenReady = false
+    LaunchedEffect(Unit) {
         app.sessionStore.refreshCache()
         tokenReady = true
     }
     if (!tokenReady) return
-    val start = when {
-        loaded.serverUrl.isEmpty() -> Routes.SERVER
-        loaded.deviceToken == null -> Routes.PAIRING
-        else -> Routes.ALBUMS
-    }
+    val start = remember { initialRouteFor(loaded) }
     NavHost(navController = nav, startDestination = start) {
         composable(Routes.SERVER) {
             val vm: ServerUrlViewModel = viewModel(
@@ -76,9 +89,7 @@ fun NavGraph(app: LumenApp) {
                 val vm: PairingViewModel = viewModel(
                     key = sessionNow?.serverUrl,
                     factory = PairingViewModel.factory(api, app.sessionStore, sessionNow?.serverUrl ?: "") {
-                        nav.navigate(Routes.ALBUMS) {
-                            popUpTo(Routes.PAIRING) { inclusive = true }
-                        }
+                        nav.navigateClearingBackStack(Routes.ALBUMS)
                     },
                 )
                 PairingScreen(vm = vm)
@@ -97,9 +108,7 @@ fun NavGraph(app: LumenApp) {
                         api = api,
                         store = app.sessionStore,
                         onUnauthorized = {
-                            nav.navigate(Routes.PAIRING) {
-                                popUpTo(Routes.ALBUMS) { inclusive = true }
-                            }
+                            nav.navigateClearingBackStack(Routes.PAIRING)
                         },
                         onPicked = { albumId, title -> nav.navigate(Routes.photoGrid(albumId, title)) },
                     ),
@@ -134,9 +143,7 @@ fun NavGraph(app: LumenApp) {
                         store = app.sessionStore,
                         albumId = albumId,
                         onUnauthorized = {
-                            nav.navigate(Routes.PAIRING) {
-                                popUpTo(Routes.ALBUMS) { inclusive = true }
-                            }
+                            nav.navigateClearingBackStack(Routes.PAIRING)
                         },
                     ),
                 )
@@ -172,9 +179,7 @@ fun NavGraph(app: LumenApp) {
                     albumId = albumId,
                     startPosition = start,
                     onUnauthorized = {
-                        nav.navigate(Routes.PAIRING) {
-                            popUpTo(Routes.ALBUMS) { inclusive = true }
-                        }
+                        nav.navigateClearingBackStack(Routes.PAIRING)
                     },
                     onOpenSettings = { nav.navigate(Routes.SETTINGS) },
                     // Back returns to the grid the photo was picked from.
@@ -186,9 +191,7 @@ fun NavGraph(app: LumenApp) {
             SettingsScreen(
                 app = app,
                 onSignedOut = {
-                    nav.navigate(Routes.PAIRING) {
-                        popUpTo(Routes.SETTINGS) { inclusive = true }
-                    }
+                    nav.navigateClearingBackStack(Routes.PAIRING)
                 },
                 onBack = { nav.popBackStack() },
             )

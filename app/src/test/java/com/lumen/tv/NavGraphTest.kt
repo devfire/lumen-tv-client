@@ -1,0 +1,102 @@
+package com.lumen.tv
+
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.ComposeNavigator
+import androidx.navigation.compose.composable
+import androidx.navigation.createGraph
+import androidx.navigation.navArgument
+import androidx.test.core.app.ApplicationProvider
+import com.lumen.tv.data.Session
+import com.lumen.tv.ui.Routes
+import com.lumen.tv.ui.initialRouteFor
+import com.lumen.tv.ui.navigateClearingBackStack
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Navigation back-stack clearing across auth boundaries and initial-route selection. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class NavGraphTest {
+
+    private fun navController(startDestination: String): NavHostController {
+        val nav = NavHostController(ApplicationProvider.getApplicationContext())
+        nav.navigatorProvider.addNavigator(ComposeNavigator())
+        nav.graph = nav.createGraph(startDestination = startDestination) {
+            composable(Routes.SERVER) {}
+            composable(Routes.PAIRING) {}
+            composable(Routes.ALBUMS) {}
+            composable(
+                route = "${Routes.PHOTOS}?albumId={albumId}&title={title}",
+                arguments = listOf(
+                    navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
+                    navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) {}
+            composable(
+                route = "${Routes.SLIDESHOW}?albumId={albumId}&start={start}",
+                arguments = listOf(
+                    navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
+                    navArgument("start") { type = NavType.LongType },
+                ),
+            ) {}
+            composable(Routes.SETTINGS) {}
+        }
+        return nav
+    }
+
+    @Test
+    fun pairingApprovalClearsServerAndPairingFromBackStack() {
+        val nav = navController(startDestination = Routes.SERVER)
+        nav.navigate(Routes.PAIRING)
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+
+        nav.navigateClearingBackStack(Routes.ALBUMS)
+
+        assertEquals(Routes.ALBUMS, nav.currentDestination?.route)
+        assertFalse("Back from ALBUMS should not return to SERVER or PAIRING", nav.popBackStack())
+    }
+
+    @Test
+    fun signOutFromSettingsClearsAllAuthenticatedScreens() {
+        val nav = navController(startDestination = Routes.ALBUMS)
+        nav.navigate(Routes.photoGrid(albumId = 42L, title = "Trip"))
+        nav.navigate(Routes.slideshow(albumId = 42L, start = 3L))
+        nav.navigate(Routes.SETTINGS)
+        assertEquals(Routes.SETTINGS, nav.currentDestination?.route)
+
+        nav.navigateClearingBackStack(Routes.PAIRING)
+
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+        assertFalse("Back from PAIRING should not return to SETTINGS/SLIDESHOW/PHOTOS/ALBUMS", nav.popBackStack())
+    }
+
+    @Test
+    fun unauthorizedFromSlideshowClearsEntireBackStack() {
+        val nav = navController(startDestination = Routes.ALBUMS)
+        nav.navigate(Routes.photoGrid(albumId = null, title = "All photos"))
+        nav.navigate(Routes.slideshow(albumId = null, start = 0L))
+
+        nav.navigateClearingBackStack(Routes.PAIRING)
+
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+        assertFalse("Back from PAIRING should not return to stale authenticated routes", nav.popBackStack())
+    }
+
+    @Test
+    fun initialRouteMatchesSessionState() {
+        assertEquals(Routes.SERVER, initialRouteFor(Session()))
+        assertEquals(
+            Routes.PAIRING,
+            initialRouteFor(Session(serverUrl = "http://192.168.1.50:8080/", deviceToken = null)),
+        )
+        assertEquals(
+            Routes.ALBUMS,
+            initialRouteFor(Session(serverUrl = "http://192.168.1.50:8080/", deviceToken = "tok-1")),
+        )
+    }
+}
