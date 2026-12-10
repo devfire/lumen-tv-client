@@ -10,6 +10,7 @@ import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.PairPoll
 import com.lumen.tv.data.SessionStore
+import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /** Jitter guard: poll `interval + 500 ms` after each response arrives. */
 const val POLL_SLACK_MS = 500L
@@ -35,10 +38,51 @@ fun formatCountdown(remainingSecs: Long): String {
     return "%02d:%02d".format(s / 60, s % 60)
 }
 
-/** Approval target for the QR code; `/pair` fallback resolves against the server. */
+/**
+ * Approval target for the QR code.
+ *
+ * Validates that any absolute `verifyUrl` matches [serverUrl]'s host (falling
+ * back to `<serverUrl>/pair` otherwise), preserves `https://` when [serverUrl]
+ * uses HTTPS, and URL-encodes [userCode].
+ */
 fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String {
-    val base = if (verifyUrl.startsWith("/")) serverUrl.trimEnd('/') + verifyUrl else verifyUrl
-    return "$base?code=$userCode"
+    val serverOrigin = LumenApi.normalizeBaseUrl(serverUrl)
+        ?: return "${serverUrl.trimEnd('/')}/pair?code=${URLEncoder.encode(userCode, "UTF-8")}"
+    val fallback = serverOrigin.newBuilder()
+        .encodedPath("/pair")
+        .query(null)
+        .fragment(null)
+        .build()
+
+    val trimmed = verifyUrl.trim()
+    val candidate: HttpUrl? = when {
+        trimmed.isEmpty() -> null
+        trimmed.startsWith("/") && !trimmed.startsWith("//") -> serverOrigin.resolve(trimmed)
+        else -> trimmed.toHttpUrlOrNull()
+    }
+
+    val safeBase: HttpUrl = if (
+        candidate != null &&
+        candidate.host.equals(serverOrigin.host, ignoreCase = true) &&
+        candidate.username.isEmpty() &&
+        candidate.password.isEmpty()
+    ) {
+        if (serverOrigin.scheme == "https" && candidate.scheme == "http") {
+            candidate.newBuilder()
+                .scheme("https")
+                .port(serverOrigin.port)
+                .build()
+        } else {
+            candidate
+        }
+    } else {
+        fallback
+    }
+
+    return safeBase.newBuilder()
+        .setQueryParameter("code", userCode)
+        .build()
+        .toString()
 }
 
 data class PairingState(

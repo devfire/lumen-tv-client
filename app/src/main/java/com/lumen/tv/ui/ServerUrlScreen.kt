@@ -65,7 +65,7 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
         }
 
         ServerUrlField(
-            label = "Server address (http://192.168.x.x:8080)",
+            label = "Server address (http:// or https://, e.g. http://192.168.x.x:8080)",
             value = state.manualUrl,
             onValueChange = vm::onManualUrlChange,
             modifier = Modifier.fillMaxWidth(),

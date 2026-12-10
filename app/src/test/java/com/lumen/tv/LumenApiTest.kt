@@ -220,7 +220,9 @@ class LumenApiTest {
     @Test
     fun normalizeBaseUrl() {
         assertEquals("http://192.168.1.50:8080/", LumenApi.normalizeBaseUrl("http://192.168.1.50:8080/")!!.toString())
-        assertNull(LumenApi.normalizeBaseUrl("https://host:8080"))
+        assertEquals("https://host:8080/", LumenApi.normalizeBaseUrl("https://host:8080")!!.toString())
+        assertEquals("https://lumen.local/", LumenApi.normalizeBaseUrl("  https://lumen.local/  ")!!.toString())
+        assertNull(LumenApi.normalizeBaseUrl("ftp://host:8080"))
         assertNull(LumenApi.normalizeBaseUrl("not a url"))
         assertNull(LumenApi.normalizeBaseUrl(""))
         assertEquals("http://h:8080/", LumenApi.normalizeBaseUrl("  http://h:8080  ")!!.toString())

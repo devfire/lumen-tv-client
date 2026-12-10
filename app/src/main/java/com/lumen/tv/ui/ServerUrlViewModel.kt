@@ -67,7 +67,7 @@ class ServerUrlViewModel(
     fun connect(url: String) {
         val api = apiFor(url.trim())
         if (api == null) {
-            _state.update { it.copy(error = "Enter a valid http:// address, e.g. http://192.168.1.50:8080") }
+            _state.update { it.copy(error = "Enter a valid http:// or https:// address, e.g. http://192.168.1.50:8080") }
             return
         }
         viewModelScope.launch {

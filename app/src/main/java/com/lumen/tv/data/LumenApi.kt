@@ -174,13 +174,13 @@ class LumenApi(
     companion object {
         /**
          * Normalize user-entered server URL: strip trailing `/`, require
-         * `http` scheme, reject empty host. Null when unusable.
+         * `http` or `https` scheme, reject empty host. Null when unusable.
          */
         fun normalizeBaseUrl(raw: String): HttpUrl? {
             val trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return null
             val url = trimmed.toHttpUrlOrNull() ?: return null
-            if (url.scheme != "http") return null
+            if (url.scheme != "http" && url.scheme != "https") return null
             if (url.host.isEmpty()) return null
             return url
         }

@@ -76,14 +76,55 @@ class ApiLogicTest {
     }
 
     @Test
-    fun approvalUrlFallback() {
+    fun approvalUrlValidationAndEncoding() {
+        // Relative path resolves against serverUrl.
         assertEquals(
             "http://h:8080/pair?code=AB-CD",
             approvalUrl("/pair", "http://h:8080", "AB-CD"),
         )
         assertEquals(
+            "https://lumen.home/pair?code=AB-CD",
+            approvalUrl("/pair", "https://lumen.home", "AB-CD"),
+        )
+        // Same-host absolute URL is accepted.
+        assertEquals(
             "http://h:8080/pair?code=AB-CD",
+            approvalUrl("http://h:8080/pair", "http://h:8080", "AB-CD"),
+        )
+        // HTTPS serverUrl upgrades http:// verifyUrl on the same host without downgrading to HTTP.
+        assertEquals(
+            "https://lumen.home/pair?code=AB-CD",
+            approvalUrl("http://lumen.home/pair", "https://lumen.home", "AB-CD"),
+        )
+        assertEquals(
+            "https://lumen.home:8443/pair?code=AB-CD",
+            approvalUrl("http://lumen.home/pair", "https://lumen.home:8443", "AB-CD"),
+        )
+        // Cross-origin, protocol-relative, non-HTTP(S), and userinfo URLs fall back to serverUrl/pair.
+        assertEquals(
+            "http://other:1/pair?code=AB-CD",
             approvalUrl("http://h:8080/pair", "http://other:1", "AB-CD"),
+        )
+        assertEquals(
+            "https://lumen.home/pair?code=AB-CD",
+            approvalUrl("https://evil.example/pair", "https://lumen.home", "AB-CD"),
+        )
+        assertEquals(
+            "https://lumen.home/pair?code=AB-CD",
+            approvalUrl("//evil.example/pair", "https://lumen.home", "AB-CD"),
+        )
+        assertEquals(
+            "http://h:8080/pair?code=AB-CD",
+            approvalUrl("javascript:alert(1)", "http://h:8080", "AB-CD"),
+        )
+        assertEquals(
+            "https://lumen.home/pair?code=AB-CD",
+            approvalUrl("https://attacker@lumen.home/pair", "https://lumen.home", "AB-CD"),
+        )
+        // userCode is URL-encoded.
+        assertEquals(
+            "https://lumen.home/pair?code=A%26B%3DC%20D%2BE",
+            approvalUrl("/pair", "https://lumen.home", "A&B=C D+E"),
         )
     }
 
