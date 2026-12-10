@@ -20,7 +20,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,6 +50,7 @@ data class SlideshowUiState(
 
 private const val PEEK_N = 2
 private const val FALLBACK_SIZE = "720p"
+internal const val MAX_CONSECUTIVE_SKIPS = 5
 
 /**
  * Fullscreen slideshow: countdown starts when the image renders, transient
@@ -72,26 +75,36 @@ class SlideshowViewModel(
 
     private var advanceJob: Job? = null
     private var prefetchJob: Job? = null
+    private var skipJob: Job? = null
     private var loadGen = 0
     private var failures = 0
+    private var consecutiveSkips = 0
     private var imageRetried = false
     private var started = false
+    private var signedOut = false
+    private var currentIntervalSecs = 5
 
     fun start() {
         if (started) return
         started = true
         viewModelScope.launch {
             val session = withContext(io) { sessionStore.session.first() }
+            currentIntervalSecs = session.intervalSecs.coerceIn(5, 120)
             _state.update {
                 it.copy(sizeBucket = session.sizeBucket, playing = true)
             }
-            enter(session.position, session.sizeBucket)
+            observeSettings()
+            enter(session.position)
         }
     }
 
-    fun next() = move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
+    fun next() {
+        consecutiveSkips = 0
+        move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
+    }
 
     fun prev() {
+        consecutiveSkips = 0
         val gen = ++loadGen
         cancelInFlight()
         viewModelScope.launch {
@@ -103,7 +116,12 @@ class SlideshowViewModel(
     fun togglePlay() {
         val playing = !_state.value.playing
         _state.update { it.copy(playing = playing) }
-        if (playing) scheduleAdvance() else advanceJob?.cancel()
+        if (playing) {
+            consecutiveSkips = 0
+            scheduleAdvance()
+        } else {
+            advanceJob?.cancel()
+        }
     }
 
     /** Coil `onSuccess`: persist, warm the TV-local cache, start countdown. */
@@ -111,6 +129,7 @@ class SlideshowViewModel(
         val slide = _state.value.slide ?: return
         viewModelScope.launch(io) { sessionStore.setPosition(slide.position) }
         failures = 0
+        consecutiveSkips = 0
         imageRetried = false
         _state.update { it.copy(reconnecting = false, loading = false) }
         launchPrefetch(slide.position)
@@ -156,7 +175,29 @@ class SlideshowViewModel(
 
     // --- internals ---
 
-    private suspend fun enter(storedPosition: Long?, sizeBucket: String) {
+    private fun observeSettings() {
+        viewModelScope.launch {
+            sessionStore.session
+                .map { it.sizeBucket to it.intervalSecs.coerceIn(5, 120) }
+                .distinctUntilChanged()
+                .collect { (bucket, interval) ->
+                    val sizeChanged = bucket != _state.value.sizeBucket
+                    val intervalChanged = interval != currentIntervalSecs
+                    currentIntervalSecs = interval
+                    if (sizeChanged) {
+                        imageRetried = false
+                        _state.update { it.copy(sizeBucket = bucket) }
+                        if (_state.value.slide != null) {
+                            refetchCurrentAt(bucket)
+                        }
+                    } else if (intervalChanged && advanceJob?.isActive == true) {
+                        scheduleAdvance()
+                    }
+                }
+        }
+    }
+
+    private suspend fun enter(storedPosition: Long?) {
         var attempt = 0
         while (true) {
             when (val me = withContext(io) { api.me() }) {
@@ -180,7 +221,7 @@ class SlideshowViewModel(
                         else -> storedPosition - 1
                     }
                     fetch(
-                        apiCall = { api.slideNext(resumeFrom, sizeBucket, albumId) },
+                        apiCall = { api.slideNext(resumeFrom, _state.value.sizeBucket, albumId) },
                         gen = ++loadGen,
                         allowRefetch = true,
                     )
@@ -312,10 +353,7 @@ class SlideshowViewModel(
         val slide = _state.value.slide ?: return
         if (slide.total == 0L || !_state.value.playing) return
         advanceJob = viewModelScope.launch {
-            val interval = withContext(io) {
-                sessionStore.session.first().intervalSecs.coerceIn(5, 120)
-            }
-            delay(interval * 1000L)
+            delay(currentIntervalSecs * 1000L)
             move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
         }
     }
@@ -364,19 +402,59 @@ class SlideshowViewModel(
     }
 
     private fun skipBroken(notice: String) {
+        consecutiveSkips++
+        val total = _state.value.slide?.total ?: 0L
+        val cap = if (total > 0L) minOf(MAX_CONSECUTIVE_SKIPS.toLong(), total) else MAX_CONSECUTIVE_SKIPS.toLong()
+        if (consecutiveSkips >= cap) {
+            loadGen++
+            cancelInFlight()
+            val pausedNotice = if (_state.value.relinkBanner) {
+                "Unable to load photos — slideshow paused. Relink account in server admin"
+            } else {
+                "Unable to load photos — slideshow paused"
+            }
+            _state.update {
+                it.copy(
+                    playing = false,
+                    loading = false,
+                    reconnecting = false,
+                    notice = pausedNotice,
+                )
+            }
+            return
+        }
+        val gen = ++loadGen
+        cancelInFlight()
         _state.update { it.copy(notice = notice) }
-        next()
+        val backoffMs = if (consecutiveSkips <= 1) 0L else reconnectDelayMs(consecutiveSkips - 2)
+        skipJob = viewModelScope.launch {
+            if (backoffMs > 0L) {
+                delay(backoffMs)
+                if (gen != loadGen) return@launch
+            }
+            fetch(
+                apiCall = { api.slideNext(_state.value.slide?.position, _state.value.sizeBucket, albumId) },
+                gen = gen,
+                allowRefetch = true,
+            )
+        }
     }
 
     private fun signOut() {
-        viewModelScope.launch(io) { sessionStore.clearToken() }
+        if (signedOut) return
+        signedOut = true
+        loadGen++
         cancelInFlight()
-        onUnauthorized()
+        viewModelScope.launch {
+            withContext(io) { sessionStore.clearToken() }
+            onUnauthorized()
+        }
     }
 
     private fun cancelInFlight() {
         advanceJob?.cancel()
         prefetchJob?.cancel()
+        skipJob?.cancel()
     }
 
     private fun retryAfterOrBackoff(retryAfterSecs: Long?, attempt: Int): Long =

@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -162,16 +163,30 @@ class PhotoGridTest {
     @Test
     fun unauthorizedSignsOutAndStopsPaging() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setPairing("tok", 1L, "T")
+        var tokenAtCallback: String? = "unset"
         server.enqueue(
             MockResponse().setResponseCode(401)
                 .addHeader("Content-Type", "application/json")
                 .setBody("""{"error":{"code":"unauthorized"}}"""),
         )
-        val vm = grid()
+        val vm = PhotoGridViewModel(
+            api(),
+            store,
+            null,
+            io = Dispatchers.Main,
+            onUnauthorized = {
+                unauthorized = true
+                tokenAtCallback = store.cachedToken
+            },
+        )
         vm.start()
         runCurrent()
 
         assertTrue(unauthorized)
+        assertNull(tokenAtCallback)
+        assertNull(store.cachedToken)
+        assertNull(store.session.first().deviceToken)
         assertTrue(vm.state.value.entries.isEmpty())
         assertFalse(vm.state.value.reconnecting)
         assertEquals(1, server.requestCount)

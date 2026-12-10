@@ -132,8 +132,8 @@ class PhotoGridViewModel(
         }
     }
 
-    private fun signOut() {
-        viewModelScope.launch(io) { sessionStore.clearToken() }
+    private suspend fun signOut() {
+        withContext(io) { sessionStore.clearToken() }
         onUnauthorized()
     }
 

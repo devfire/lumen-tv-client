@@ -92,7 +92,7 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
             Button(onClick = vm::save, enabled = !state.saving) {
                 Text(if (state.saving) "Saving…" else "Save")
             }
-            Button(onClick = { vm.savePrefsOnly(); onBack() }) { Text("Done") }
+            Button(onClick = { vm.savePrefsOnly(onSaved = onBack) }, enabled = !state.saving) { Text("Done") }
             Button(onClick = vm::signOut) { Text("Sign out (clear token)") }
         }
 

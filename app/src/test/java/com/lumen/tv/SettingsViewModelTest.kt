@@ -238,4 +238,28 @@ class SettingsViewModelTest {
         assertNull(store.session.first().deviceToken)
         assertNull(vm.state.value.pendingMigrationUrl)
     }
+
+    @Test
+    fun savePrefsOnlyPersistsBeforeInvokingOnSaved() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val vm = createVm()
+        runCurrent()
+
+        vm.stepInterval(15)
+        vm.selectSize("720p")
+
+        var callbackRan = false
+        vm.savePrefsOnly {
+            callbackRan = true
+        }
+        // Callback must not run synchronously before DataStore write finishes.
+        assertFalse(callbackRan)
+        runCurrent()
+
+        assertTrue(callbackRan)
+        val session = store.session.first()
+        assertEquals(20, session.intervalSecs)
+        assertEquals("720p", session.sizeBucket)
+        assertFalse(vm.state.value.saving)
+    }
 }

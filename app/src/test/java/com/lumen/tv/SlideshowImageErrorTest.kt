@@ -23,6 +23,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -209,14 +210,153 @@ class SlideshowImageErrorTest {
         assertTrue(nextPath.contains("album_id=7"))
     }
 
-    fun image401SignsOut() = runTest {
+    @Test
+    fun image401SignsOutAfterClearingToken() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         store.setPairing("tok", 1, "T")
-        val viewModel = startAt(0)
+        var tokenAtCallback: String? = "unset"
+        val api = LumenApi(server.url("/"), OkHttpClient())
+        val viewModel = SlideshowViewModel(
+            api,
+            store,
+            io = Dispatchers.Main,
+            onUnauthorized = {
+                unauthorized = true
+                tokenAtCallback = store.cachedToken
+            },
+        )
+        server.enqueue(me())
+        server.enqueue(slide(0))
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        viewModel.start()
+        runCurrent()
+        viewModel.onImageRendered()
+        runCurrent()
 
         viewModel.onImageHttpError(401)
         runCurrent()
 
         assertTrue(unauthorized)
+        assertNull(tokenAtCallback)
+        assertNull(store.cachedToken)
+        assertNull(store.session.first().deviceToken)
+    }
+
+    @Test
+    fun consecutiveImage409AppliesBackoffAndPausesAtCap() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+        // Enqueue slides 1..4 for the first 4 skips; the 5th hits the cap and pauses.
+        for (pos in 1L..4L) {
+            server.enqueue(slide(pos))
+        }
+
+        // 1st consecutive skip: immediate (0ms backoff).
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertTrue(viewModel.state.value.playing)
+
+        // 2nd consecutive skip: 5s backoff.
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        assertEquals(1L, viewModel.state.value.slide!!.position) // Not yet skipped
+        advanceTimeBy(4_999)
+        runCurrent()
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(2L, viewModel.state.value.slide!!.position)
+
+        // 3rd consecutive skip: 10s backoff.
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        advanceTimeBy(9_999)
+        runCurrent()
+        assertEquals(2L, viewModel.state.value.slide!!.position)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(3L, viewModel.state.value.slide!!.position)
+
+        // 4th consecutive skip: 20s backoff.
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(4L, viewModel.state.value.slide!!.position)
+
+        // 5th consecutive skip: reaches cap (5) -> pauses, no more requests.
+        val requestsBeforeCap = server.requestCount
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        advanceTimeBy(120_000)
+        runCurrent()
+
+        assertFalse(viewModel.state.value.playing)
+        assertTrue(viewModel.state.value.relinkBanner)
+        assertTrue(viewModel.state.value.notice!!.contains("paused"))
+        assertEquals(requestsBeforeCap, server.requestCount)
+    }
+
+    @Test
+    fun singlePhotoAlbumPausesImmediatelyOnBrokenImage() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(
+                    """{"position":0,"total":1,"item":{"id":0,"taken_at":1,"tz_offset":0,"image_url":"/v1/media/0/image?size=1080p"}}""",
+                ),
+        )
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        val requestsBefore = server.requestCount
+
+        viewModel.onImageHttpError(404)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertFalse(viewModel.state.value.playing)
+        assertTrue(viewModel.state.value.notice!!.contains("paused"))
+        assertEquals(requestsBefore, server.requestCount)
+    }
+
+    @Test
+    fun settingsSizeBucketChangeAppliesImmediatelyToActiveSlideshow() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+        server.enqueue(slide(0)) // refetch current slide at 720p
+
+        store.setSizeBucket("720p")
+        runCurrent()
+
+        assertEquals("720p", viewModel.state.value.sizeBucket)
+        val refetchPath = server.takeRequest().path!!
+        assertTrue(refetchPath.startsWith("/v1/slideshow/prev?"))
+        assertTrue(refetchPath.contains("size=720p"))
+    }
+
+    @Test
+    fun settingsIntervalChangeReschedulesActiveAdvance() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setIntervalSecs(60)
+        val viewModel = startAt(0)
+        server.enqueue(slide(1))
+
+        // Shorten interval from 60s to 5s while on slide 0.
+        store.setIntervalSecs(5)
+        runCurrent()
+
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(1L, viewModel.state.value.slide!!.position)
     }
 }

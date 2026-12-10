@@ -218,10 +218,16 @@ class SettingsViewModel(
         _state.update { it.copy(pendingMigrationUrl = null) }
     }
 
-    fun savePrefsOnly() {
+    fun savePrefsOnly(onSaved: () -> Unit = {}) {
+        if (_state.value.saving) return
         viewModelScope.launch {
-            sessionStore.setIntervalSecs(_state.value.intervalSecs)
-            sessionStore.setSizeBucket(_state.value.sizeBucket)
+            _state.update { it.copy(saving = true) }
+            withContext(io) {
+                sessionStore.setIntervalSecs(_state.value.intervalSecs)
+                sessionStore.setSizeBucket(_state.value.sizeBucket)
+            }
+            _state.update { it.copy(saving = false) }
+            onSaved()
         }
     }
 
