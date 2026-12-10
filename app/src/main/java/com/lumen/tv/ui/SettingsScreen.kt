@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -33,6 +34,13 @@ fun SettingsScreen(app: LumenApp, onSignedOut: () -> Unit, onBack: () -> Unit) {
 private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsState()
     val focus = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        try {
+            focus.requestFocus()
+        } catch (_: IllegalStateException) {
+        }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(48.dp),

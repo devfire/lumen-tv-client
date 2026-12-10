@@ -50,6 +50,50 @@ private val DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
 /** TVs crop ~5% at the edges (overscan); 48dp keeps overlays in the safe area. */
 private val OverscanPadding = 48.dp
 
+internal enum class CenterKeyAction {
+    None,
+    TogglePlay,
+    OpenSettings,
+}
+
+/**
+ * Distinguishes short press (toggle play on key-up) from long press (open
+ * settings on first repeat / long-press flag) without firing togglePlay on the
+ * initial ACTION_DOWN or acting on orphan ACTION_UP events from a previous screen.
+ */
+internal class CenterKeyTracker {
+    private var down = false
+    private var longPressFired = false
+
+    fun onKeyDown(repeatCount: Int, isLongPress: Boolean): CenterKeyAction {
+        if (repeatCount == 0 && !isLongPress) {
+            down = true
+            longPressFired = false
+            return CenterKeyAction.None
+        }
+        if (down && !longPressFired) {
+            longPressFired = true
+            return CenterKeyAction.OpenSettings
+        }
+        return CenterKeyAction.None
+    }
+
+    fun onKeyUp(isCanceled: Boolean): Pair<Boolean, CenterKeyAction> {
+        val wasDown = down
+        val wasLongPress = longPressFired
+        down = false
+        longPressFired = false
+        if (!wasDown) return false to CenterKeyAction.None
+        val action = if (!wasLongPress && !isCanceled) CenterKeyAction.TogglePlay else CenterKeyAction.None
+        return true to action
+    }
+
+    fun reset() {
+        down = false
+        longPressFired = false
+    }
+}
+
 /**
  * Fullscreen playback. The advance countdown starts in `onSuccess` (never on
  * a fixed tick); any D-pad key cancels in-flight peek/prefetch via the VM.
@@ -70,7 +114,10 @@ fun SlideshowScreen(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val focus = remember { FocusRequester() }
+    val rootFocus = remember { FocusRequester() }
+    val emptyButtonFocus = remember { FocusRequester() }
+    val noticeButtonFocus = remember { FocusRequester() }
+    val centerKeyTracker = remember { CenterKeyTracker() }
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     val screenW = with(density) { config.screenWidthDp.dp.roundToPx() }
@@ -106,10 +153,6 @@ fun SlideshowScreen(
 
     LaunchedEffect(Unit) {
         vm.start()
-        try {
-            focus.requestFocus()
-        } catch (_: IllegalStateException) {
-        }
     }
 
     val slide = state.slide
@@ -121,53 +164,89 @@ fun SlideshowScreen(
         }
     }
 
+    val hasSlide = slide != null && request != null
+    LaunchedEffect(state.empty, state.notice != null, hasSlide) {
+        centerKeyTracker.reset()
+        val target = when {
+            state.empty -> emptyButtonFocus
+            hasSlide && state.notice != null -> noticeButtonFocus
+            else -> rootFocus
+        }
+        try {
+            target.requestFocus()
+        } catch (_: IllegalStateException) {
+        }
+    }
+
     // focusable() is load-bearing: focusRequester alone cannot hold focus,
     // so without it onKeyEvent below never fires and the D-pad is dead.
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .focusRequester(focus)
+            .focusRequester(rootFocus)
             .focusable()
             .onKeyEvent { event ->
-                if (event.nativeKeyEvent.action != AndroidKeyEvent.ACTION_DOWN) {
-                    return@onKeyEvent false
-                }
+                val native = event.nativeKeyEvent
                 when (event.key) {
-                    Key.DirectionRight, Key.MediaNext, Key.MediaStepForward -> {
-                        vm.next(); true
-                    }
-                    Key.DirectionLeft, Key.MediaPrevious, Key.MediaStepBackward -> {
-                        vm.prev(); true
-                    }
                     Key.DirectionCenter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
-                        if (event.nativeKeyEvent.isLongPress) {
-                            onOpenSettings()
-                        } else {
-                            vm.togglePlay()
+                        when (native.action) {
+                            AndroidKeyEvent.ACTION_DOWN -> {
+                                if (centerKeyTracker.onKeyDown(native.repeatCount, native.isLongPress) == CenterKeyAction.OpenSettings) {
+                                    onOpenSettings()
+                                }
+                                true
+                            }
+                            AndroidKeyEvent.ACTION_UP -> {
+                                val (consumed, action) = centerKeyTracker.onKeyUp(native.isCanceled)
+                                if (action == CenterKeyAction.TogglePlay) {
+                                    vm.togglePlay()
+                                }
+                                consumed
+                            }
+                            else -> false
                         }
-                        true
                     }
-                    Key.Menu -> {
-                        onOpenSettings(); true
+                    else -> {
+                        if (native.action != AndroidKeyEvent.ACTION_DOWN) {
+                            return@onKeyEvent false
+                        }
+                        when (event.key) {
+                            Key.DirectionRight, Key.MediaNext, Key.MediaStepForward -> {
+                                vm.next(); true
+                            }
+                            Key.DirectionLeft, Key.MediaPrevious, Key.MediaStepBackward -> {
+                                vm.prev(); true
+                            }
+                            Key.Menu -> {
+                                if (native.repeatCount == 0) onOpenSettings()
+                                true
+                            }
+                            Key.Back, Key.Escape -> {
+                                if (native.repeatCount == 0) onBack()
+                                true
+                            }
+                            else -> false
+                        }
                     }
-                    Key.Back, Key.Escape -> {
-                        onBack(); true
-                    }
-                    else -> false
                 }
             },
     ) {
         if (state.empty) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(OverscanPadding),
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
                     if (albumId == null) "No photos yet — sync in admin UI" else "This album has no photos",
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                Button(onClick = onBack) { Text("Back to photos") }
+                Button(
+                    onClick = onBack,
+                    modifier = Modifier.focusRequester(emptyButtonFocus),
+                ) {
+                    Text("Back to photos")
+                }
             }
         } else if (slide != null && request != null) {
             AsyncImage(
@@ -208,26 +287,44 @@ fun SlideshowScreen(
                 }
                 Text(text, style = captionStyle)
             }
-            if (state.relinkBanner) {
-                Text(
-                    "Account needs relink — open server admin page",
+            if (state.relinkBanner || state.notice != null) {
+                Column(
                     modifier = Modifier.align(Alignment.TopCenter).padding(OverscanPadding),
-                )
-            }
-            state.notice?.let {
-                Row(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(OverscanPadding),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(it)
-                    Button(onClick = vm::dismissNotice) { Text("OK") }
+                    if (state.relinkBanner) {
+                        Text("Account needs relink — open server admin page")
+                    }
+                    state.notice?.let { noticeText ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(noticeText)
+                            Button(
+                                onClick = vm::dismissNotice,
+                                modifier = Modifier.focusRequester(noticeButtonFocus),
+                            ) {
+                                Text("OK")
+                            }
+                        }
+                    }
                 }
             }
-            if (state.reconnecting) {
-                Text("Reconnecting…", modifier = Modifier.align(Alignment.TopEnd).padding(OverscanPadding))
-            }
-            if (!state.playing) {
-                Text("Paused", modifier = Modifier.align(Alignment.TopEnd).padding(OverscanPadding))
+            if (state.reconnecting || !state.playing) {
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(OverscanPadding),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (state.reconnecting) {
+                        Text("Reconnecting…")
+                    }
+                    if (!state.playing) {
+                        Text("Paused")
+                    }
+                }
             }
         } else {
             Centered(if (state.reconnecting) "Reconnecting…" else "Loading…")

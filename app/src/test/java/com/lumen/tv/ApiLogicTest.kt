@@ -12,6 +12,8 @@ import com.lumen.tv.discovery.LumenNsdDiscovery
 import com.lumen.tv.discovery.ResolveQueue
 import com.lumen.tv.discovery.matchesLumenServiceType
 import com.lumen.tv.discovery.selectBestHost
+import com.lumen.tv.ui.CenterKeyAction
+import com.lumen.tv.ui.CenterKeyTracker
 import com.lumen.tv.ui.approvalUrl
 import com.lumen.tv.ui.formatCountdown
 import com.lumen.tv.ui.pollDelayMs
@@ -166,6 +168,47 @@ class ApiLogicTest {
         } finally {
             TimeZone.setDefault(old)
         }
+    }
+
+    @Test
+    fun captureTimeClampsInvalidTzOffset() {
+        // 1700000000000 ms is 2023-11-14 22:13:20 UTC.
+        // +18h (max valid ZoneOffset) -> 2023-11-15 16:13:20.
+        val maxExpected = captureTime(1_700_000_000_000L, 18L * 3600 * 1000)
+        assertEquals(maxExpected, captureTime(1_700_000_000_000L, 25L * 3600 * 1000))
+        assertEquals(maxExpected, captureTime(1_700_000_000_000L, Long.MAX_VALUE))
+
+        // -18h (min valid ZoneOffset) -> 2023-11-14 04:13:20.
+        val minExpected = captureTime(1_700_000_000_000L, -18L * 3600 * 1000)
+        assertEquals(minExpected, captureTime(1_700_000_000_000L, -25L * 3600 * 1000))
+        assertEquals(minExpected, captureTime(1_700_000_000_000L, Long.MIN_VALUE))
+    }
+
+    @Test
+    fun centerKeyTrackerDistinguishesShortAndLongPress() {
+        val tracker = CenterKeyTracker()
+
+        // Orphan key-up (e.g., from previous screen) is ignored and not consumed.
+        assertEquals(false to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
+
+        // Short press: no action on down, toggle play on up.
+        assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
+        assertEquals(true to CenterKeyAction.TogglePlay, tracker.onKeyUp(isCanceled = false))
+
+        // Long press via repeat: open settings once on first repeat, no toggle on up.
+        assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
+        assertEquals(CenterKeyAction.OpenSettings, tracker.onKeyDown(repeatCount = 1, isLongPress = false))
+        assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 2, isLongPress = false))
+        assertEquals(true to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
+
+        // Canceled press: consumed on up, no toggle play.
+        assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
+        assertEquals(true to CenterKeyAction.None, tracker.onKeyUp(isCanceled = true))
+
+        // Reset clears in-flight press.
+        assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
+        tracker.reset()
+        assertEquals(false to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
     }
 
     @Test
