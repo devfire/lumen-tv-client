@@ -11,6 +11,7 @@ import com.lumen.tv.data.Session
 import com.lumen.tv.ui.Routes
 import com.lumen.tv.ui.initialRouteFor
 import com.lumen.tv.ui.navigateClearingBackStack
+import com.lumen.tv.ui.navigateToChangeServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
@@ -98,5 +99,30 @@ class NavGraphTest {
             Routes.ALBUMS,
             initialRouteFor(Session(serverUrl = "http://192.168.1.50:8080/", deviceToken = "tok-1")),
         )
+    }
+
+    @Test
+    fun changeServerFromPairingRootNavigatesToServer() {
+        val nav = navController(startDestination = Routes.PAIRING)
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+
+        nav.navigateToChangeServer()
+
+        assertEquals(Routes.SERVER, nav.currentDestination?.route)
+        // Pressing Back from SERVER returns to PAIRING if the user cancels.
+        assertEquals(true, nav.popBackStack())
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+    }
+
+    @Test
+    fun changeServerFromPairingPopsToExistingServer() {
+        val nav = navController(startDestination = Routes.SERVER)
+        nav.navigate(Routes.PAIRING)
+        assertEquals(Routes.PAIRING, nav.currentDestination?.route)
+
+        nav.navigateToChangeServer()
+
+        assertEquals(Routes.SERVER, nav.currentDestination?.route)
+        assertFalse("SERVER should not be duplicated on the back stack", nav.popBackStack())
     }
 }

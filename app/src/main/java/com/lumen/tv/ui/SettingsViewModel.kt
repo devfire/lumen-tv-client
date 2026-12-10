@@ -148,6 +148,7 @@ class SettingsViewModel(
                     _state.update { it.copy(saving = false) }
                 }
                 "UNAUTHORIZED" -> {
+                    sessionStore.setServerUrl(api.baseUrl.toString())
                     sessionStore.clearToken()
                     _state.update { it.copy(saving = false) }
                     onSignedOut()

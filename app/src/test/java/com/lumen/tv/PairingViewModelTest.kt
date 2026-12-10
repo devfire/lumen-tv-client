@@ -9,6 +9,7 @@ import com.lumen.tv.ui.PairingViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,6 +45,7 @@ private fun json(body: String, code: Int = 200): MockResponse =
  * Pairing cadence, terminal errors, rate limits, and persist-before-navigate.
  * Bounded `advanceTimeBy` only: the expiry ticker never terminates.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class PairingViewModelTest {
@@ -125,5 +128,41 @@ class PairingViewModelTest {
         assertEquals(3, server.requestCount)
         assertEquals(listOf(PairingEvent.Approved), events)
         assertNotNull(store.session.first().deviceToken)
+    }
+
+    @Test
+    fun startPairPopulatesHumanReadableVerifyUrl() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"device_code":"dc","user_code":"AB-CD","verify_url":"/pair","expires_in":600,"interval":5}"""))
+        server.enqueue(json("""{"status":"approved","device_id":1,"device_name":"Den","device_token":"tok"}"""))
+
+        val viewModel = vm()
+        runCurrent()
+
+        val expectedBase = server.url("/pair").toString()
+        assertEquals("AB-CD", viewModel.state.value.userCode)
+        assertEquals(expectedBase, viewModel.state.value.verifyUrl)
+        assertEquals("$expectedBase?code=AB-CD", viewModel.state.value.qrContent)
+        assertFalse(viewModel.state.value.reconnecting)
+    }
+
+    @Test
+    fun startPairNetworkErrorDoesNotShowReconnecting() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val deadUrl = server.url("/")
+        server.shutdown()
+
+        val api = LumenApi(deadUrl, OkHttpClient())
+        val viewModel = PairingViewModel(
+            api,
+            store,
+            deadUrl.toString(),
+            io = Dispatchers.Main,
+        )
+        runCurrent()
+
+        assertFalse(viewModel.state.value.loading)
+        assertFalse(viewModel.state.value.reconnecting)
+        assertEquals("No connection. Check the server address.", viewModel.state.value.statusMessage)
     }
 }

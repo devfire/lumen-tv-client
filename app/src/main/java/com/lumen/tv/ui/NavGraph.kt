@@ -50,6 +50,15 @@ internal fun NavController.navigateClearingBackStack(route: String) {
     }
 }
 
+/** Navigate from pairing to server setup without duplicating [Routes.SERVER] on the stack. */
+internal fun NavController.navigateToChangeServer() {
+    if (!popBackStack(Routes.SERVER, inclusive = false)) {
+        navigate(Routes.SERVER) {
+            launchSingleTop = true
+        }
+    }
+}
+
 /** Entry routing: no server URL or no token → setup/pairing, else the album picker. */
 @Composable
 fun NavGraph(app: LumenApp) {
@@ -75,7 +84,12 @@ fun NavGraph(app: LumenApp) {
     NavHost(navController = nav, startDestination = start) {
         composable(Routes.SERVER) {
             val vm: ServerUrlViewModel = viewModel(
-                factory = ServerUrlViewModel.factory(app) { nav.navigate(Routes.PAIRING) },
+                factory = ServerUrlViewModel.factory(app) {
+                    nav.navigate(Routes.PAIRING) {
+                        popUpTo(Routes.PAIRING) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                },
             )
             ServerUrlScreen(vm = vm)
         }
@@ -92,7 +106,14 @@ fun NavGraph(app: LumenApp) {
                         nav.navigateClearingBackStack(Routes.ALBUMS)
                     },
                 )
-                PairingScreen(vm = vm)
+                PairingScreen(
+                    vm = vm,
+                    onChangeServer = { nav.navigateToChangeServer() },
+                )
+            } else {
+                LaunchedEffect(Unit) {
+                    nav.navigateClearingBackStack(Routes.SERVER)
+                }
             }
         }
         composable(Routes.ALBUMS) {

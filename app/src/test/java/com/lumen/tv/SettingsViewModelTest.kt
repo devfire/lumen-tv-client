@@ -185,4 +185,57 @@ class SettingsViewModelTest {
         assertEquals("Bearer secret-tok", meReq.getHeader("Authorization"))
         assertEquals(15, store.session.first().intervalSecs)
     }
+
+    @Test
+    fun sameOriginSaveUnauthorizedPersistsServerUrlAndClearsToken() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val baseUrl = pairedServer.url("/").toString()
+        store.setServerUrl(baseUrl)
+        store.setPairing("stale-tok", 1L, "Den TV")
+        pairedServer.enqueue(json("""{"status":"ok"}"""))
+        pairedServer.enqueue(
+            json("""{"error":{"code":"unauthorized","message":"revoked"}}""", code = 401),
+        )
+
+        var signedOut = false
+        val vm = createVm(onSignedOut = { signedOut = true })
+        runCurrent()
+
+        vm.onUrlChange(baseUrl.trimEnd('/'))
+        vm.save()
+        runCurrent()
+
+        assertTrue(signedOut)
+        assertEquals(baseUrl, store.session.first().serverUrl)
+        assertNull(store.cachedToken)
+        assertNull(store.session.first().deviceToken)
+        assertFalse(vm.state.value.saving)
+    }
+
+    @Test
+    fun confirmMigrateTokenUnauthorizedPersistsNewServerUrlAndClearsToken() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+        newServer.enqueue(json("""{"status":"ok"}"""))
+        newServer.enqueue(
+            json("""{"error":{"code":"unauthorized","message":"unknown token"}}""", code = 401),
+        )
+
+        var signedOut = false
+        val vm = createVm(onSignedOut = { signedOut = true })
+        runCurrent()
+
+        vm.onUrlChange(newServer.url("/").toString())
+        vm.save()
+        runCurrent()
+        vm.confirmMigrateToken()
+        runCurrent()
+
+        assertTrue(signedOut)
+        assertEquals(newServer.url("/").toString(), store.session.first().serverUrl)
+        assertNull(store.cachedToken)
+        assertNull(store.session.first().deviceToken)
+        assertNull(vm.state.value.pendingMigrationUrl)
+    }
 }

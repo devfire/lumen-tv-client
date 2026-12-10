@@ -38,16 +38,8 @@ fun formatCountdown(remainingSecs: Long): String {
     return "%02d:%02d".format(s / 60, s % 60)
 }
 
-/**
- * Approval target for the QR code.
- *
- * Validates that any absolute `verifyUrl` matches [serverUrl]'s host (falling
- * back to `<serverUrl>/pair` otherwise), preserves `https://` when [serverUrl]
- * uses HTTPS, and URL-encodes [userCode].
- */
-fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String {
-    val serverOrigin = LumenApi.normalizeBaseUrl(serverUrl)
-        ?: return "${serverUrl.trimEnd('/')}/pair?code=${URLEncoder.encode(userCode, "UTF-8")}"
+private fun resolveVerifyUrl(verifyUrl: String, serverUrl: String): HttpUrl? {
+    val serverOrigin = LumenApi.normalizeBaseUrl(serverUrl) ?: return null
     val fallback = serverOrigin.newBuilder()
         .encodedPath("/pair")
         .query(null)
@@ -61,7 +53,7 @@ fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String 
         else -> trimmed.toHttpUrlOrNull()
     }
 
-    val safeBase: HttpUrl = if (
+    return if (
         candidate != null &&
         candidate.host.equals(serverOrigin.host, ignoreCase = true) &&
         candidate.username.isEmpty() &&
@@ -78,7 +70,26 @@ fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String 
     } else {
         fallback
     }
+}
 
+/**
+ * Human-readable approval URL for desktop/laptop browsers (without `?code=`),
+ * validated against [serverUrl]'s host and scheme.
+ */
+fun verifyDisplayUrl(verifyUrl: String, serverUrl: String): String =
+    resolveVerifyUrl(verifyUrl, serverUrl)?.toString()
+        ?: "${serverUrl.trimEnd('/')}/pair"
+
+/**
+ * Approval target for the QR code.
+ *
+ * Validates that any absolute `verifyUrl` matches [serverUrl]'s host (falling
+ * back to `<serverUrl>/pair` otherwise), preserves `https://` when [serverUrl]
+ * uses HTTPS, and URL-encodes [userCode].
+ */
+fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String {
+    val safeBase = resolveVerifyUrl(verifyUrl, serverUrl)
+        ?: return "${serverUrl.trimEnd('/')}/pair?code=${URLEncoder.encode(userCode, "UTF-8")}"
     return safeBase.newBuilder()
         .setQueryParameter("code", userCode)
         .build()
@@ -87,6 +98,8 @@ fun approvalUrl(verifyUrl: String, serverUrl: String, userCode: String): String 
 
 data class PairingState(
     val userCode: String = "",
+    /** Human-readable approval URL (e.g. `http://192.168.1.50:8080/pair`) for desktop/laptop browsers. */
+    val verifyUrl: String = "",
     /** Full URL encoded in the QR (`verify_url + ?code=`; admin prefills from it). */
     val qrContent: String = "",
     val expiresInSecs: Long = 0,
@@ -134,7 +147,14 @@ class PairingViewModel(
     }
 
     private fun startPairing() {
-        _state.update { it.copy(loading = true, statusMessage = null, retryCountdownSecs = null) }
+        _state.update {
+            it.copy(
+                loading = true,
+                statusMessage = null,
+                retryCountdownSecs = null,
+                reconnecting = false,
+            )
+        }
         pollJob = viewModelScope.launch {
             when (val res = withContext(io) { api.startPair() }) {
                 is ApiResult.Ok -> {
@@ -143,8 +163,10 @@ class PairingViewModel(
                         it.copy(
                             loading = false,
                             userCode = start.user_code,
+                            verifyUrl = verifyDisplayUrl(start.verify_url, serverUrl),
                             qrContent = approvalUrl(start.verify_url, serverUrl, start.user_code),
                             expiresInSecs = start.expires_in,
+                            reconnecting = false,
                         )
                     }
                     startTicker(start.expires_in)
@@ -164,7 +186,7 @@ class PairingViewModel(
                         it.copy(
                             loading = false,
                             statusMessage = "No connection. Check the server address.",
-                            reconnecting = true,
+                            reconnecting = false,
                         )
                     }
                 }

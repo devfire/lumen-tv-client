@@ -17,6 +17,7 @@ import com.lumen.tv.ui.formatCountdown
 import com.lumen.tv.ui.pollDelayMs
 import com.lumen.tv.ui.reconnectDelayMs
 import com.lumen.tv.ui.supports4k
+import com.lumen.tv.ui.verifyDisplayUrl
 import java.io.IOException
 import java.net.InetAddress
 import java.util.TimeZone
@@ -125,6 +126,19 @@ class ApiLogicTest {
         assertEquals(
             "https://lumen.home/pair?code=A%26B%3DC%20D%2BE",
             approvalUrl("/pair", "https://lumen.home", "A&B=C D+E"),
+        )
+        // verifyDisplayUrl omits ?code= while preserving the same origin/HTTPS validation.
+        assertEquals(
+            "http://h:8080/pair",
+            verifyDisplayUrl("/pair", "http://h:8080"),
+        )
+        assertEquals(
+            "https://lumen.home/pair",
+            verifyDisplayUrl("http://lumen.home/pair", "https://lumen.home"),
+        )
+        assertEquals(
+            "https://lumen.home/pair",
+            verifyDisplayUrl("https://evil.example/pair", "https://lumen.home"),
         )
     }
 
