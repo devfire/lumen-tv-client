@@ -80,10 +80,11 @@ fun SlideshowScreen(
     val prefetch: (List<PeekEntry>, String) -> Unit = remember(api, screenW, screenH) {
         { entries, _ ->
             entries.forEach { entry ->
+                val url = api.resolve(entry.item.image_url) ?: return@forEach
                 imageLoader.enqueue(
                     ImageRequests.prefetch(
                         context,
-                        api.resolve(entry.item.image_url),
+                        url,
                         screenW,
                         screenH,
                     ),
@@ -113,8 +114,10 @@ fun SlideshowScreen(
 
     val slide = state.slide
     val request = remember(slide?.item?.image_url, state.sizeBucket, state.imageRetryNonce, screenW, screenH) {
-        slide?.let {
-            ImageRequests.display(context, api.resolve(it.item.image_url), screenW, screenH)
+        slide?.let { s ->
+            api.resolve(s.item.image_url)?.let { url ->
+                ImageRequests.display(context, url, screenW, screenH)
+            }
         }
     }
 

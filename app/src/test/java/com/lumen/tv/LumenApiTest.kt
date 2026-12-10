@@ -2,17 +2,21 @@ package com.lumen.tv
 
 import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
+import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.Me
 import com.lumen.tv.data.PairPoll
 import com.lumen.tv.data.PairStart
 import com.lumen.tv.data.Peek
 import com.lumen.tv.data.Slide
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -202,6 +206,18 @@ class LumenApiTest {
     }
 
     @Test
+    fun resolveRejectsAbsoluteCrossOriginAndNonMediaUrls() {
+        assertNull(api.resolve("http://attacker.example/v1/media/3/image"))
+        assertNull(api.resolve("https://attacker.example/v1/media/3/image"))
+        assertNull(api.resolve("//attacker.example/v1/media/3/image"))
+        assertNull(api.resolve("/v1/media/../../v1/me"))
+        assertNull(api.resolve("/v1/me"))
+        assertNull(api.resolve("v1/media/3/image"))
+        assertNull(api.resolve(""))
+        assertNull(api.resolve("${server.url("/v1/media/3/image")}"))
+    }
+
+    @Test
     fun normalizeBaseUrl() {
         assertEquals("http://192.168.1.50:8080/", LumenApi.normalizeBaseUrl("http://192.168.1.50:8080/")!!.toString())
         assertNull(LumenApi.normalizeBaseUrl("https://host:8080"))
@@ -212,11 +228,69 @@ class LumenApiTest {
 
     @Test
     fun authHeaderOnlyOnTvApi() {
-        assertTrue(com.lumen.tv.data.HttpClient.needsAuth("/v1/me"))
-        assertTrue(com.lumen.tv.data.HttpClient.needsAuth("/v1/media/1/image"))
-        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/v1/pair"))
-        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/v1/pair/poll"))
-        assertTrue(!com.lumen.tv.data.HttpClient.needsAuth("/healthz"))
+        assertTrue(HttpClient.needsAuth("/v1/me"))
+        assertTrue(HttpClient.needsAuth("/v1/media/1/image"))
+        assertFalse(HttpClient.needsAuth("/v1/pair"))
+        assertFalse(HttpClient.needsAuth("/v1/pair/poll"))
+        assertFalse(HttpClient.needsAuth("/healthz"))
+
+        val origin = "http://192.168.1.50:8080/".toHttpUrl()
+        assertTrue(HttpClient.shouldAttachAuth("http://192.168.1.50:8080/v1/me".toHttpUrl(), origin))
+        assertTrue(HttpClient.shouldAttachAuth("http://192.168.1.50:8080/v1/media/1/image".toHttpUrl(), origin))
+        assertFalse(HttpClient.shouldAttachAuth("http://192.168.1.50:8080/v1/pair".toHttpUrl(), origin))
+        assertFalse(HttpClient.shouldAttachAuth("http://192.168.1.50:9090/v1/me".toHttpUrl(), origin))
+        assertFalse(HttpClient.shouldAttachAuth("http://attacker.example:8080/v1/me".toHttpUrl(), origin))
+        assertFalse(HttpClient.shouldAttachAuth("https://192.168.1.50:8080/v1/me".toHttpUrl(), origin))
+    }
+
+    @Test
+    fun authInterceptorNeverSendsTokenToOtherOrigin() {
+        val otherServer = MockWebServer()
+        otherServer.start()
+        try {
+            val http = HttpClient(
+                tokenSnapshot = { "secret-tok" },
+                serverOriginSnapshot = { server.url("/") },
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+            otherServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+            otherServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            http.client.newCall(Request.Builder().url(server.url("/v1/me")).build()).execute().close()
+            http.client.newCall(Request.Builder().url(server.url("/v1/pair")).build()).execute().close()
+            http.client.newCall(Request.Builder().url(otherServer.url("/v1/me")).build()).execute().close()
+            http.client.newCall(Request.Builder().url(otherServer.url("/v1/media/1/image")).build()).execute().close()
+
+            assertEquals("Bearer secret-tok", server.takeRequest().getHeader("Authorization"))
+            assertNull(server.takeRequest().getHeader("Authorization"))
+            assertNull(otherServer.takeRequest().getHeader("Authorization"))
+            assertNull(otherServer.takeRequest().getHeader("Authorization"))
+
+            // Derived clientForOrigin scopes strictly to the confirmed target origin.
+            val migrationClient = http.clientForOrigin(otherServer.url("/"))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+            otherServer.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+
+            migrationClient.newCall(Request.Builder().url(server.url("/v1/me")).build()).execute().close()
+            migrationClient.newCall(Request.Builder().url(otherServer.url("/v1/me")).build()).execute().close()
+
+            assertNull(server.takeRequest().getHeader("Authorization"))
+            assertEquals("Bearer secret-tok", otherServer.takeRequest().getHeader("Authorization"))
+        } finally {
+            otherServer.shutdown()
+        }
+    }
+
+    @Test
+    fun authInterceptorOmitsTokenWhenOriginUnknown() {
+        val http = HttpClient(
+            tokenSnapshot = { "secret-tok" },
+            serverOriginSnapshot = { null },
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
+        http.client.newCall(Request.Builder().url(server.url("/v1/me")).build()).execute().close()
+        assertNull(server.takeRequest().getHeader("Authorization"))
     }
 
 }

@@ -87,9 +87,18 @@ class LumenApi(
         }
     }
 
-    /** Absolute URL for a wire `image_url` (always `/v1/media/...`). */
-    fun resolve(imageUrl: String): String =
-        baseUrl.resolve(imageUrl.trimStart('/'))?.toString() ?: (baseUrl.toString() + imageUrl)
+    /**
+     * Resolve a wire `image_url` (always relative `/v1/media/...`) against [baseUrl].
+     * Rejects absolute, protocol-relative, cross-origin, or non-media paths (returns null)
+     * so a crafted response can never redirect authenticated image fetches to another host.
+     */
+    fun resolve(imageUrl: String): String? {
+        if (!imageUrl.startsWith("/v1/media/")) return null
+        val resolved = baseUrl.resolve(imageUrl) ?: return null
+        if (!HttpClient.sameOrigin(resolved, baseUrl)) return null
+        if (!resolved.encodedPath.startsWith("/v1/media/")) return null
+        return resolved.toString()
+    }
 
     // --- plumbing ---
 

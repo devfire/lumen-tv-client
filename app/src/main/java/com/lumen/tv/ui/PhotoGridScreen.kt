@@ -139,7 +139,7 @@ fun PhotoGridScreen(
 
 @Composable
 private fun PhotoCell(
-    url: String,
+    url: String?,
     position: Long,
     modifier: Modifier,
     onClick: () -> Unit,

@@ -68,6 +68,26 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
 
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
+        state.pendingMigrationUrl?.let { targetUrl ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Server address changed to $targetUrl. Is this the same server at a new address?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = vm::confirmMigrateToken, enabled = !state.saving) {
+                        Text("Same server — keep pairing")
+                    }
+                    Button(onClick = vm::switchServerAndRepair, enabled = !state.saving) {
+                        Text("New server — re-pair")
+                    }
+                    Button(onClick = vm::cancelMigration, enabled = !state.saving) {
+                        Text("Cancel")
+                    }
+                }
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = vm::save, enabled = !state.saving) {
                 Text(if (state.saving) "Saving…" else "Save")

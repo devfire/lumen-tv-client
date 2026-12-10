@@ -40,7 +40,9 @@ class SessionStoreTest {
         val s = store()
         s.refreshCache()
         assertNull(s.cachedToken)
+        assertNull(s.cachedServerOrigin)
         s.setServerUrl("http://h:8080")
+        assertEquals("http://h:8080/", s.cachedServerOrigin?.toString())
         s.setPairing("tok-1", 7L, "Den TV")
         // Write completed before setPairing returned: read back synchronously.
         val snap = s.session.first()
@@ -48,6 +50,23 @@ class SessionStoreTest {
         assertEquals(7L, snap.deviceId)
         assertEquals("Den TV", snap.deviceName)
         assertEquals("tok-1", s.cachedToken)
+        storeScope.cancel()
+    }
+
+    @Test
+    fun refreshCacheLoadsServerOriginAndToken() = runTest {
+        val file = File(tmp.root, "origin-${System.nanoTime()}.preferences_pb")
+        val s1 = store(file)
+        s1.setServerUrl("http://192.168.1.50:8080/")
+        s1.setPairing("tok-9", 9L, "Living Room")
+        storeScope.cancel()
+
+        val s2 = store(file)
+        assertNull(s2.cachedToken)
+        assertNull(s2.cachedServerOrigin)
+        s2.refreshCache()
+        assertEquals("tok-9", s2.cachedToken)
+        assertEquals("http://192.168.1.50:8080/", s2.cachedServerOrigin?.toString())
         storeScope.cancel()
     }
 

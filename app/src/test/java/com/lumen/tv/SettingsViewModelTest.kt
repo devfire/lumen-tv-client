@@ -1,0 +1,188 @@
+package com.lumen.tv
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.test.core.app.ApplicationProvider
+import com.lumen.tv.data.HttpClient
+import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.SessionStore
+import com.lumen.tv.ui.SettingsViewModel
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class SettingsViewModelTest {
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private lateinit var pairedServer: MockWebServer
+    private lateinit var newServer: MockWebServer
+    private lateinit var storeScope: CoroutineScope
+    private lateinit var store: SessionStore
+    private lateinit var http: HttpClient
+
+    @Before
+    fun setUp() {
+        pairedServer = MockWebServer().apply { start() }
+        newServer = MockWebServer().apply { start() }
+        storeScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val prefs = PreferenceDataStoreFactory.create(scope = storeScope) {
+            File(tmp.root, "settings-${System.nanoTime()}.preferences_pb")
+        }
+        store = SessionStore(ApplicationProvider.getApplicationContext(), prefs)
+        http = HttpClient(
+            tokenSnapshot = { store.cachedToken },
+            serverOriginSnapshot = { store.cachedServerOrigin },
+        )
+    }
+
+    @After
+    fun tearDown() {
+        pairedServer.shutdown()
+        newServer.shutdown()
+        storeScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    private fun json(body: String, code: Int = 200): MockResponse =
+        MockResponse().setResponseCode(code)
+            .addHeader("Content-Type", "application/json")
+            .setBody(body)
+
+    private fun createVm(onSignedOut: () -> Unit = {}): SettingsViewModel =
+        SettingsViewModel(
+            app = ApplicationProvider.getApplicationContext(),
+            sessionStore = store,
+            apiFor = { raw -> LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, http.client) } },
+            migrationApiFor = { raw ->
+                LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, http.clientForOrigin(it)) }
+            },
+            io = Dispatchers.Main,
+            onSignedOut = onSignedOut,
+        )
+
+    @Test
+    fun changingServerUrlDoesNotSendBearerTokenBeforeConfirmation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+
+        newServer.enqueue(json("""{"status":"ok"}"""))
+
+        val vm = createVm()
+        runCurrent()
+
+        vm.onUrlChange(newServer.url("/").toString())
+        vm.save()
+        runCurrent()
+
+        // Only unauthenticated /healthz was sent; token was NEVER sent to newServer.
+        assertEquals(1, newServer.requestCount)
+        val req = newServer.takeRequest()
+        assertEquals("/healthz", req.path)
+        assertNull(req.getHeader("Authorization"))
+        assertEquals(newServer.url("/").toString(), vm.state.value.pendingMigrationUrl)
+    }
+
+    @Test
+    fun switchServerAndRepairNeverSendsOldToken() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+        newServer.enqueue(json("""{"status":"ok"}"""))
+
+        var signedOut = false
+        val vm = createVm(onSignedOut = { signedOut = true })
+        runCurrent()
+
+        vm.onUrlChange(newServer.url("/").toString())
+        vm.save()
+        runCurrent()
+        vm.switchServerAndRepair()
+        runCurrent()
+
+        assertTrue(signedOut)
+        assertEquals(1, newServer.requestCount) // Still only /healthz, never /v1/me.
+        assertEquals(newServer.url("/").toString(), store.session.first().serverUrl)
+        assertNull(store.cachedToken)
+        assertNull(vm.state.value.pendingMigrationUrl)
+    }
+
+    @Test
+    fun confirmMigrateTokenSendsTokenToConfirmedOriginAndUpdatesSession() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+        newServer.enqueue(json("""{"status":"ok"}"""))
+        newServer.enqueue(json("""{"device_id":1,"device_name":"Den TV","item_count":5,"accounts":[]}"""))
+
+        var signedOut = false
+        val vm = createVm(onSignedOut = { signedOut = true })
+        runCurrent()
+
+        vm.onUrlChange(newServer.url("/").toString())
+        vm.save()
+        runCurrent()
+        vm.confirmMigrateToken()
+        runCurrent()
+
+        assertFalse(signedOut)
+        assertEquals(2, newServer.requestCount)
+        assertEquals("/healthz", newServer.takeRequest().path)
+        val meReq = newServer.takeRequest()
+        assertEquals("/v1/me", meReq.path)
+        assertEquals("Bearer secret-tok", meReq.getHeader("Authorization"))
+        assertEquals(newServer.url("/").toString(), store.session.first().serverUrl)
+        assertEquals(newServer.url("/").toString(), store.cachedServerOrigin?.toString())
+        assertEquals("secret-tok", store.cachedToken)
+        assertNull(vm.state.value.pendingMigrationUrl)
+    }
+
+    @Test
+    fun sameOriginSaveVerifiesImmediatelyWithoutMigrationPrompt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+        pairedServer.enqueue(json("""{"status":"ok"}"""))
+        pairedServer.enqueue(json("""{"device_id":1,"device_name":"Den TV","item_count":5,"accounts":[]}"""))
+
+        val vm = createVm()
+        runCurrent()
+        vm.stepInterval(10)
+        vm.save()
+        runCurrent()
+
+        assertNull(vm.state.value.pendingMigrationUrl)
+        assertEquals(2, pairedServer.requestCount)
+        assertEquals("/healthz", pairedServer.takeRequest().path)
+        val meReq = pairedServer.takeRequest()
+        assertEquals("/v1/me", meReq.path)
+        assertEquals("Bearer secret-tok", meReq.getHeader("Authorization"))
+        assertEquals(15, store.session.first().intervalSecs)
+    }
+}

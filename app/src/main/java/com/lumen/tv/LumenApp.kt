@@ -11,7 +11,12 @@ import com.lumen.tv.data.SessionStore
 class LumenApp : Application(), SingletonImageLoader.Factory {
 
     /** One shared OkHttpClient: auth interceptor + Coil network fetches. */
-    val sharedHttp: HttpClient by lazy { HttpClient(tokenSnapshot = { sessionStore.cachedToken }) }
+    val sharedHttp: HttpClient by lazy {
+        HttpClient(
+            tokenSnapshot = { sessionStore.cachedToken },
+            serverOriginSnapshot = { sessionStore.cachedServerOrigin },
+        )
+    }
 
     val sessionStore: SessionStore by lazy { SessionStore(this) }
 

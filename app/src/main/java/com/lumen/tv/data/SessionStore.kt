@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore("lumen_session")
 
@@ -31,8 +32,8 @@ data class Session(
  * Preferences DataStore `lumen_session` (excluded from cloud backup).
  * Missing/empty `serverUrl` or null token → setup/pairing, never TV API.
  *
- * [cachedToken] mirrors the persisted token for the synchronous OkHttp auth
- * interceptor; refresh it with [refreshCache] at startup.
+ * [cachedToken] and [cachedServerOrigin] mirror the persisted session for the
+ * synchronous OkHttp auth interceptor; refresh them with [refreshCache] at startup.
  */
 class SessionStore(
     context: Context,
@@ -40,6 +41,10 @@ class SessionStore(
 ) {
     @Volatile
     var cachedToken: String? = null
+        private set
+
+    @Volatile
+    var cachedServerOrigin: HttpUrl? = null
         private set
 
     val session: Flow<Session> = store.data.map { p ->
@@ -55,13 +60,16 @@ class SessionStore(
         )
     }
 
-    /** Load persisted token into [cachedToken]; call once at startup. */
+    /** Load persisted token and server origin into memory; call once at startup. */
     suspend fun refreshCache() {
-        cachedToken = sessionTokenOnce()
+        val prefs = store.data.first()
+        cachedToken = prefs[Keys.DeviceToken]
+        cachedServerOrigin = prefs[Keys.ServerUrl]?.let { LumenApi.normalizeBaseUrl(it) }
     }
 
     suspend fun setServerUrl(url: String) {
         store.edit { it[Keys.ServerUrl] = url }
+        cachedServerOrigin = LumenApi.normalizeBaseUrl(url)
     }
 
     /**
@@ -106,9 +114,6 @@ class SessionStore(
         }
         cachedToken = null
     }
-
-    private suspend fun sessionTokenOnce(): String? =
-        store.data.map { it[Keys.DeviceToken] }.first()
 
     private object Keys {
         val ServerUrl = stringPreferencesKey("server_url")
