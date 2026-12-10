@@ -185,7 +185,12 @@ class LumenApi(
             return url
         }
 
-        fun candidateUrl(host: String, port: Int): String = "http://$host:$port"
+        fun candidateUrl(host: String, port: Int): String {
+            val unbracketed = host.trim().removePrefix("[").removeSuffix("]")
+            val stripped = unbracketed.substringBefore('%')
+            val formattedHost = if (':' in stripped) "[$stripped]" else stripped
+            return "http://$formattedHost:$port"
+        }
     }
 }
 

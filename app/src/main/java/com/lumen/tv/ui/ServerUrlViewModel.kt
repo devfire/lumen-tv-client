@@ -13,6 +13,7 @@ import com.lumen.tv.data.SessionStore
 import com.lumen.tv.discovery.DiscoveredServer
 import com.lumen.tv.discovery.LumenDiscovery
 import com.lumen.tv.discovery.LumenNsdDiscovery
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -53,7 +54,7 @@ class ServerUrlViewModel(
 
     private var discovery: LumenDiscovery? = null
     private var scanJob: Job? = null
-    private val seen = mutableSetOf<String>()
+    private val seen: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     init {
         startDiscovery()
@@ -99,11 +100,15 @@ class ServerUrlViewModel(
     }
 
     private fun onDiscovered(found: DiscoveredServer) {
-        if (!seen.add(found.url)) return
-        _state.update { it.copy(servers = it.servers + ServerCandidate(found.url, ready = false, checking = true)) }
-        viewModelScope.launch(io) {
-            val api = apiFor(found.url) ?: return@launch markChecked(found.url, null)
-            markChecked(found.url, validate(api))
+        val url = found.url
+        if (!seen.add(url)) return
+        _state.update { it.copy(servers = it.servers + ServerCandidate(url, ready = false, checking = true)) }
+        viewModelScope.launch {
+            val ready = withContext(io) {
+                val api = apiFor(url) ?: return@withContext null
+                validate(api)
+            }
+            markChecked(url, ready)
         }
     }
 
@@ -120,7 +125,7 @@ class ServerUrlViewModel(
                 )
             }
         }
-        if (ready == false) seen.remove(url)
+        if (ready == null) seen.remove(url)
     }
 
     /**

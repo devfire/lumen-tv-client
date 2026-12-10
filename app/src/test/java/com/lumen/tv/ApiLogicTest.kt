@@ -3,18 +3,22 @@ package com.lumen.tv
 import com.lumen.tv.data.AccountStatus
 import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
+import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.MeAccount
 import com.lumen.tv.data.accountStatus
 import com.lumen.tv.data.captureTime
 import com.lumen.tv.data.isTransient
 import com.lumen.tv.discovery.LumenNsdDiscovery
 import com.lumen.tv.discovery.ResolveQueue
+import com.lumen.tv.discovery.matchesLumenServiceType
+import com.lumen.tv.discovery.selectBestHost
 import com.lumen.tv.ui.approvalUrl
 import com.lumen.tv.ui.formatCountdown
 import com.lumen.tv.ui.pollDelayMs
 import com.lumen.tv.ui.reconnectDelayMs
 import com.lumen.tv.ui.supports4k
 import java.io.IOException
+import java.net.InetAddress
 import java.util.TimeZone
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
@@ -119,9 +123,44 @@ class ApiLogicTest {
     @Test
     fun candidateUrl() {
         assertEquals("http://192.168.1.5:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("192.168.1.5", 8080))
+        assertEquals("http://[::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("::1", 8080))
+        assertEquals("http://[fe80::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("fe80::1%wlan0", 8080))
+        assertEquals("http://[::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("[::1]", 8080))
+        assertEquals("http://[fe80::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("[fe80::1%eth0]", 8080))
+        assertEquals(
+            "http://[::1]:8080/",
+            LumenApi.normalizeBaseUrl(com.lumen.tv.ui.ServerValidation.candidateUrl("::1", 8080))?.toString(),
+        )
+        assertEquals(
+            "http://[fe80::1]:8080/",
+            LumenApi.normalizeBaseUrl(com.lumen.tv.ui.ServerValidation.candidateUrl("fe80::1%wlan0", 8080))?.toString(),
+        )
         assertTrue(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"ok"}"""))
         assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(503, """{"status":"not_ready"}"""))
         assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"nope"}"""))
+    }
+
+    @Test
+    fun serviceTypeMatchingNormalizesDots() {
+        assertTrue(matchesLumenServiceType("_lumen._tcp."))
+        assertTrue(matchesLumenServiceType("_lumen._tcp"))
+        assertTrue(matchesLumenServiceType("._lumen._tcp"))
+        assertTrue(matchesLumenServiceType("._lumen._tcp."))
+        assertTrue(matchesLumenServiceType("_LUMEN._TCP."))
+        assertFalse(matchesLumenServiceType("_http._tcp."))
+        assertFalse(matchesLumenServiceType(null))
+    }
+
+    @Test
+    fun selectBestHostPrefersIpv4AndStripsScope() {
+        val v6LinkLocal = InetAddress.getByName("fe80::1")
+        val v6Global = InetAddress.getByName("2001:db8::1")
+        val v4 = InetAddress.getByName("192.168.1.50")
+
+        assertEquals("192.168.1.50", selectBestHost(listOf(v6LinkLocal, v6Global, v4)))
+        assertEquals("2001:db8:0:0:0:0:0:1", selectBestHost(listOf(v6LinkLocal, v6Global)))
+        assertEquals("fe80:0:0:0:0:0:0:1", selectBestHost(listOf(v6LinkLocal)))
+        assertEquals(null, selectBestHost(emptyList()))
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

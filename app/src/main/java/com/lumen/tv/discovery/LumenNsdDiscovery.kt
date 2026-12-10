@@ -5,6 +5,8 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,7 +97,7 @@ class LumenNsdDiscovery(
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(regType: String) = Unit
             override fun onServiceFound(service: NsdServiceInfo) {
-                if (service.serviceType == LUMEN_SERVICE_TYPE) q.enqueue(service)
+                if (matchesLumenServiceType(service.serviceType)) q.enqueue(service)
             }
             override fun onServiceLost(service: NsdServiceInfo) = Unit
             override fun onDiscoveryStopped(serviceType: String) = Unit
@@ -206,11 +208,29 @@ class LumenNsdDiscovery(
     }
 
     private fun emitHost(info: NsdServiceInfo) {
-        val host = info.host?.hostAddress ?: return
+        val addresses = if (Build.VERSION.SDK_INT >= 34) {
+            info.hostAddresses
+        } else {
+            @Suppress("DEPRECATION")
+            listOfNotNull(info.host)
+        }
+        val host = selectBestHost(addresses) ?: return
         val port = info.port
         if (port <= 0) return
         scope.launch(Dispatchers.Main.immediate) {
             onFound(DiscoveredServer(host, port))
         }
     }
+}
+
+internal fun matchesLumenServiceType(serviceType: String?): Boolean =
+    serviceType?.trim()?.trim('.')?.equals(LUMEN_SERVICE_TYPE.trim('.'), ignoreCase = true) == true
+
+internal fun selectBestHost(addresses: List<InetAddress>): String? {
+    val chosen = addresses.firstOrNull { it is Inet4Address }
+        ?: addresses.firstOrNull { !it.isLinkLocalAddress }
+        ?: addresses.firstOrNull()
+        ?: return null
+    val raw = chosen.hostAddress ?: return null
+    return raw.substringBefore('%').takeIf { it.isNotEmpty() }
 }

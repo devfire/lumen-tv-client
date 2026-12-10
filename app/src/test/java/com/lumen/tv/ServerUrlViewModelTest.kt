@@ -142,6 +142,78 @@ class ServerUrlViewModelTest {
         assertEquals(server.url("/").toString(), store.session.first().serverUrl)
     }
 
+    @Test
+    fun notReadyRediscoveryDoesNotDuplicateCandidate() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"not_ready"}""", code = 503))
+
+        var emit: ((DiscoveredServer) -> Unit)? = null
+        val api = LumenApi(server.url("/"), OkHttpClient())
+        val viewModel = ServerUrlViewModel(
+            ApplicationProvider.getApplicationContext(),
+            store,
+            apiFor = { api },
+            discoveryFactory = { _, onFound ->
+                emit = onFound
+                FakeDiscovery { onFound(DiscoveredServer("192.168.1.50", 8080)) }
+            },
+            io = Dispatchers.Main,
+        )
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(1, viewModel.state.value.servers.size)
+        assertEquals(false, viewModel.state.value.servers.single().ready)
+        assertEquals(false, viewModel.state.value.servers.single().checking)
+
+        // Second mDNS announcement for the same not-ready server must not create a duplicate key.
+        emit!!.invoke(DiscoveredServer("192.168.1.50", 8080))
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(1, viewModel.state.value.servers.size)
+        assertEquals("http://192.168.1.50:8080", viewModel.state.value.servers.single().url)
+    }
+
+    @Test
+    fun unreachableCandidateCanBeRediscovered() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // First check fails healthz -> unreachable (ready == null).
+        server.enqueue(json("""{"status":"nope"}""", code = 500))
+
+        var emit: ((DiscoveredServer) -> Unit)? = null
+        val api = LumenApi(server.url("/"), OkHttpClient())
+        val viewModel = ServerUrlViewModel(
+            ApplicationProvider.getApplicationContext(),
+            store,
+            apiFor = { api },
+            discoveryFactory = { _, onFound ->
+                emit = onFound
+                FakeDiscovery { onFound(DiscoveredServer("192.168.1.50", 8080)) }
+            },
+            io = Dispatchers.Main,
+        )
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertTrue(viewModel.state.value.servers.isEmpty())
+
+        // Server recovers and is rediscovered via mDNS.
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"ready"}"""))
+        emit!!.invoke(DiscoveredServer("192.168.1.50", 8080))
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(1, viewModel.state.value.servers.size)
+        assertTrue(viewModel.state.value.servers.single().ready)
+    }
+
     /** Fires the discovery callback on start; the scan itself is faked. */
     private class FakeDiscovery(private val fire: () -> Unit) : LumenDiscovery {
         override fun start() = fire()
