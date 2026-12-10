@@ -57,7 +57,7 @@ class ServerUrlViewModelTest {
         val prefs = PreferenceDataStoreFactory.create(scope = storeScope) {
             File(tmp.root, "setup-${System.nanoTime()}.preferences_pb")
         }
-        store = SessionStore(ApplicationProvider.getApplicationContext(), prefs)
+        store = SessionStore(ApplicationProvider.getApplicationContext(), prefs, testTokenCrypto())
     }
 
     @After

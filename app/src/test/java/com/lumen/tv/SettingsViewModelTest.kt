@@ -54,7 +54,12 @@ class SettingsViewModelTest {
         val prefs = PreferenceDataStoreFactory.create(scope = storeScope) {
             File(tmp.root, "settings-${System.nanoTime()}.preferences_pb")
         }
-        store = SessionStore(ApplicationProvider.getApplicationContext(), prefs)
+        store = SessionStore(
+            ApplicationProvider.getApplicationContext(),
+            prefs,
+            testTokenCrypto(),
+            io = Dispatchers.Unconfined,
+        )
         http = HttpClient(
             tokenSnapshot = { store.cachedToken },
             serverOriginSnapshot = { store.cachedServerOrigin },

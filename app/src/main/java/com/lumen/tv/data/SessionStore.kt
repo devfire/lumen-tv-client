@@ -1,6 +1,7 @@
 package com.lumen.tv.data
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -8,9 +9,14 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import coil3.SingletonImageLoader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore("lumen_session")
@@ -29,15 +35,21 @@ data class Session(
 )
 
 /**
- * Preferences DataStore `lumen_session` (excluded from cloud backup).
+ * Preferences DataStore `lumen_session` (excluded from cloud backup and device transfer).
  * Missing/empty `serverUrl` or null token → setup/pairing, never TV API.
  *
- * [cachedToken] and [cachedServerOrigin] mirror the persisted session for the
+ * The bearer token is encrypted at rest using [tokenCrypto] (Android Keystore AES-256-GCM
+ * by default). [cachedToken] and [cachedServerOrigin] mirror the persisted session for the
  * synchronous OkHttp auth interceptor; refresh them with [refreshCache] at startup.
  */
 class SessionStore(
     context: Context,
     private val store: DataStore<Preferences> = context.sessionDataStore,
+    private val tokenCrypto: TokenCrypto = AndroidKeystoreTokenCrypto(),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val clearImageCache: suspend () -> Unit = {
+        clearCoilCaches(context.applicationContext ?: context, io)
+    },
 ) {
     @Volatile
     var cachedToken: String? = null
@@ -48,9 +60,11 @@ class SessionStore(
         private set
 
     val session: Flow<Session> = store.data.map { p ->
+        val token = p[Keys.EncryptedDeviceToken]?.let(tokenCrypto::decrypt)
+            ?: p[Keys.LegacyDeviceToken]
         Session(
             serverUrl = p[Keys.ServerUrl] ?: "",
-            deviceToken = p[Keys.DeviceToken],
+            deviceToken = token,
             deviceId = p[Keys.DeviceId],
             deviceName = p[Keys.DeviceName],
             position = p[Keys.Position],
@@ -60,10 +74,42 @@ class SessionStore(
         )
     }
 
-    /** Load persisted token and server origin into memory; call once at startup. */
+    /**
+     * Load persisted token and server origin into memory; call once at startup.
+     *
+     * Migrates any legacy plaintext `device_token` to encrypted storage in place, and
+     * drops unreadable ciphertext (e.g. after a keystore wipe) so the UI cleanly re-pairs.
+     */
     suspend fun refreshCache() {
         val prefs = store.data.first()
-        cachedToken = prefs[Keys.DeviceToken]
+        val encrypted = prefs[Keys.EncryptedDeviceToken]
+        val legacy = prefs[Keys.LegacyDeviceToken]
+        val resolvedToken: String? = when {
+            encrypted != null -> {
+                val decrypted = tokenCrypto.decrypt(encrypted)
+                if (decrypted == null) {
+                    store.edit {
+                        it.remove(Keys.EncryptedDeviceToken)
+                        it.remove(Keys.LegacyDeviceToken)
+                        it.remove(Keys.DeviceId)
+                        it.remove(Keys.DeviceName)
+                    }
+                } else if (legacy != null) {
+                    store.edit { it.remove(Keys.LegacyDeviceToken) }
+                }
+                decrypted
+            }
+            legacy != null -> {
+                val reEncrypted = tokenCrypto.encrypt(legacy)
+                store.edit {
+                    it[Keys.EncryptedDeviceToken] = reEncrypted
+                    it.remove(Keys.LegacyDeviceToken)
+                }
+                legacy
+            }
+            else -> null
+        }
+        cachedToken = resolvedToken
         cachedServerOrigin = prefs[Keys.ServerUrl]?.let { LumenApi.normalizeBaseUrl(it) }
     }
 
@@ -78,8 +124,10 @@ class SessionStore(
      * a lost write orphans the device server-side.
      */
     suspend fun setPairing(token: String, deviceId: Long, deviceName: String) {
+        val encrypted = tokenCrypto.encrypt(token)
         store.edit {
-            it[Keys.DeviceToken] = token
+            it[Keys.EncryptedDeviceToken] = encrypted
+            it.remove(Keys.LegacyDeviceToken)
             it[Keys.DeviceId] = deviceId
             it[Keys.DeviceName] = deviceName
         }
@@ -106,23 +154,44 @@ class SessionStore(
         store.edit { it[Keys.SizeBucket] = bucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE }
     }
 
+    /** Clear persisted credentials and purge cached private photos from memory and disk. */
     suspend fun clearToken() {
         store.edit {
-            it.remove(Keys.DeviceToken)
+            it.remove(Keys.EncryptedDeviceToken)
+            it.remove(Keys.LegacyDeviceToken)
             it.remove(Keys.DeviceId)
             it.remove(Keys.DeviceName)
         }
         cachedToken = null
+        clearImageCache()
     }
 
     private object Keys {
         val ServerUrl = stringPreferencesKey("server_url")
-        val DeviceToken = stringPreferencesKey("device_token")
+        val LegacyDeviceToken = stringPreferencesKey("device_token")
+        val EncryptedDeviceToken = stringPreferencesKey("device_token_enc")
         val DeviceId = longPreferencesKey("device_id")
         val DeviceName = stringPreferencesKey("device_name")
         val Position = longPreferencesKey("position")
         val AlbumId = longPreferencesKey("album_id")
         val SizeBucket = stringPreferencesKey("size_bucket")
         val IntervalSecs = intPreferencesKey("interval_secs")
+    }
+}
+
+internal suspend fun clearCoilCaches(
+    context: Context,
+    io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    try {
+        val imageLoader = SingletonImageLoader.get(context)
+        imageLoader.memoryCache?.clear()
+        withContext(io) {
+            imageLoader.diskCache?.clear()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("SessionStore", "Failed to clear image cache on sign-out", e)
     }
 }
