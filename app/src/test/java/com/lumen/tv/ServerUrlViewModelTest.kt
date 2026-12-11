@@ -70,7 +70,7 @@ class ServerUrlViewModelTest {
     private fun vm(
         onConnected: () -> Unit = {},
     ): ServerUrlViewModel {
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         return ServerUrlViewModel(
             ApplicationProvider.getApplicationContext(),
             store,
@@ -149,7 +149,7 @@ class ServerUrlViewModelTest {
         server.enqueue(json("""{"status":"not_ready"}""", code = 503))
 
         var emit: ((DiscoveredServer) -> Unit)? = null
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         val viewModel = ServerUrlViewModel(
             ApplicationProvider.getApplicationContext(),
             store,
@@ -185,7 +185,7 @@ class ServerUrlViewModelTest {
         server.enqueue(json("""{"status":"nope"}""", code = 500))
 
         var emit: ((DiscoveredServer) -> Unit)? = null
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         val viewModel = ServerUrlViewModel(
             ApplicationProvider.getApplicationContext(),
             store,

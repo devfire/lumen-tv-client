@@ -23,6 +23,7 @@ sealed interface ApiErrorCode {
     data object PairingAlreadyApproved : ApiErrorCode
     data object RateLimited : ApiErrorCode
     data object UpstreamError : ApiErrorCode
+    data object SyncTokenRejected : ApiErrorCode
     data object ConfigError : ApiErrorCode
     data object DbError : ApiErrorCode
     data object IoError : ApiErrorCode
@@ -49,6 +50,7 @@ sealed interface ApiErrorCode {
             "pairing_already_approved" -> PairingAlreadyApproved
             "rate_limited" -> RateLimited
             "upstream_error" -> UpstreamError
+            "sync_token_rejected" -> SyncTokenRejected
             "config_error" -> ConfigError
             "db_error" -> DbError
             "io_error" -> IoError
@@ -79,6 +81,7 @@ fun ApiResult<*>.isTransient(): Boolean = when (this) {
     is ApiResult.Http -> code is ApiErrorCode.RateLimited ||
         code is ApiErrorCode.Cancelled ||
         code is ApiErrorCode.UpstreamError ||
+        code is ApiErrorCode.SyncTokenRejected ||
         code is ApiErrorCode.SyncConflict ||
         code is ApiErrorCode.CacheLocked ||
         code is ApiErrorCode.Unknown ||

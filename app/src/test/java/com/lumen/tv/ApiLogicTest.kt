@@ -40,7 +40,9 @@ class ApiLogicTest {
         assertTrue(ApiErrorCode.fromWire("pairing_already_approved") is ApiErrorCode.PairingAlreadyApproved)
         assertTrue(ApiErrorCode.fromWire("forbidden") is ApiErrorCode.Forbidden)
         assertTrue(ApiErrorCode.fromWire("cancelled") is ApiErrorCode.Cancelled)
+        assertTrue(ApiErrorCode.fromWire("sync_token_rejected") is ApiErrorCode.SyncTokenRejected)
         assertTrue(ApiResult.Http(ApiErrorCode.Cancelled, 503).isTransient())
+        assertTrue(ApiResult.Http(ApiErrorCode.SyncTokenRejected, 502).isTransient())
         assertEquals(ApiErrorCode.Unknown("zzz"), ApiErrorCode.fromWire("zzz"))
     }
 
@@ -236,6 +238,8 @@ class ApiLogicTest {
         assertTrue(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"ok"}"""))
         assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(503, """{"status":"not_ready"}"""))
         assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"nope"}"""))
+        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """<html>"ok"</html>"""))
+        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"message":"ok"}"""))
     }
 
     @Test

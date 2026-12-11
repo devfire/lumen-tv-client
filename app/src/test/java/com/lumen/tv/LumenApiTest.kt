@@ -4,16 +4,29 @@ import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.LumenJson
+import com.lumen.tv.data.MAX_HEALTH_RESPONSE_BYTES
+import com.lumen.tv.data.MAX_JSON_RESPONSE_BYTES
 import com.lumen.tv.data.Me
 import com.lumen.tv.data.PairPoll
+import com.lumen.tv.data.PairPollRequest
 import com.lumen.tv.data.PairStart
 import com.lumen.tv.data.Peek
+import com.lumen.tv.data.ResponseTooLargeException
 import com.lumen.tv.data.Slide
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,7 +62,7 @@ class LumenApiTest {
             .setBody(body)
 
     @Test
-    fun pairStartParsesWireNames() {
+    fun pairStartParsesWireNames() = runBlocking {
         server.enqueue(
             json(
                 """{"device_code":"dc-1","user_code":"ABCD-EFGH","verify_url":"http://h/pair",
@@ -67,7 +80,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun pollPendingThenApproved() {
+    fun pollPendingThenApproved() = runBlocking {
         server.enqueue(json("""{"status":"pending","interval":5}"""))
         server.enqueue(
             json(
@@ -82,17 +95,29 @@ class LumenApiTest {
         assertTrue(approved is PairPoll.Approved)
         val req = server.takeRequest()
         assertEquals("/v1/pair/poll", req.path)
+        assertEquals("""{"device_code":"dc-1"}""", req.body.readUtf8())
     }
 
     @Test
-    fun emptyDeviceCodeNeverSent() {
+    fun pollPairEscapesControlCharactersViaKotlinxSerialization() = runBlocking {
+        server.enqueue(json("""{"status":"pending","interval":5}"""))
+        val trickyCode = "a\"b\\c\nd\re\tf\u0000\u001f"
+        val res = api.pollPair(trickyCode)
+        assertTrue(res is ApiResult.Ok)
+        val req = server.takeRequest()
+        val decoded = LumenJson.decodeFromString<PairPollRequest>(req.body.readUtf8())
+        assertEquals(trickyCode, decoded.device_code)
+    }
+
+    @Test
+    fun emptyDeviceCodeNeverSent() = runBlocking {
         val res = api.pollPair("")
         assertTrue(res is ApiResult.Http)
         assertEquals(0, server.requestCount)
     }
 
     @Test
-    fun nextParsesSlideWithQuery() {
+    fun nextParsesSlideWithQuery() = runBlocking {
         server.enqueue(
             json(
                 """{"position":4,"total":9,"item":{"id":3,"taken_at":1700000000000,
@@ -110,14 +135,14 @@ class LumenApiTest {
     }
 
     @Test
-    fun nullPositionOmitsParam() {
+    fun nullPositionOmitsParam() = runBlocking {
         server.enqueue(json("""{"position":0,"total":1,"item":{"id":1,"taken_at":1,"tz_offset":0,"image_url":"/x"}}"""))
         api.slideNext(null)
         assertTrue(!server.takeRequest().path!!.contains("position="))
     }
 
     @Test
-    fun rateLimitedSurfacesRetryAfter() {
+    fun rateLimitedSurfacesRetryAfter() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(429)
                 .addHeader("Retry-After", "7")
@@ -131,7 +156,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun meWithSyncingAndUnknownField() {
+    fun meWithSyncingAndUnknownField() = runBlocking {
         server.enqueue(
             json(
                 """{"device_id":1,"device_name":"T","item_count":10,"future_top":1,
@@ -144,7 +169,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun unknownErrorCodeMapsToUnknown() {
+    fun unknownErrorCodeMapsToUnknown() = runBlocking {
         server.enqueue(
             json("""{"error":{"code":"teapot_future","message":"x"}}""", code = 418),
         )
@@ -154,7 +179,18 @@ class LumenApiTest {
     }
 
     @Test
-    fun unauthorizedWithoutEnvelope() {
+    fun syncTokenRejectedErrorCodeParses() = runBlocking {
+        server.enqueue(
+            json("""{"error":{"code":"sync_token_rejected","message":"upstream rejected"}}""", code = 502),
+        )
+        val res = api.me()
+        val http = res as ApiResult.Http
+        assertTrue(http.code is ApiErrorCode.SyncTokenRejected)
+        assertEquals(502, http.status)
+    }
+
+    @Test
+    fun unauthorizedWithoutEnvelope() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(401))
         val res = api.me()
         val http = res as ApiResult.Http
@@ -162,7 +198,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun albumsParsesWireNames() {
+    fun albumsParsesWireNames() = runBlocking {
         server.enqueue(
             json(
                 """{"albums":[{"id":7,"account_id":2,"title":"Holidays","item_count":12,
@@ -180,7 +216,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun slideNextWithAlbumSendsAlbumId() {
+    fun slideNextWithAlbumSendsAlbumId() = runBlocking {
         server.enqueue(json("""{"position":0,"total":1,"item":{"id":1,"taken_at":1,"tz_offset":0,"image_url":"/x"}}"""))
         api.slideNext(null, albumId = 7)
         val path = server.takeRequest().path!!
@@ -189,12 +225,81 @@ class LumenApiTest {
     }
 
     @Test
-    fun peekClampsN() {
+    fun peekClampsN() = runBlocking {
         server.enqueue(json("""{"total":5,"items":[]}"""))
         api.peek(3, n = 99)
         val path = server.takeRequest().path!!
         assertTrue(path.contains("n=8"))
         assertTrue(!path.contains("album_id"))
+    }
+
+    @Test
+    fun healthRequiresExactJsonStatusOk() = runBlocking {
+        server.enqueue(json("""{"status":"ok"}"""))
+        assertTrue(api.health() is ApiResult.Ok)
+
+        server.enqueue(json("""{"status":"ok","version":"1.2.3"}"""))
+        assertTrue(api.health() is ApiResult.Ok)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""<html><body>"ok"</body></html>"""))
+        assertTrue(api.health() is ApiResult.Http)
+
+        server.enqueue(json("""{"message":"ok"}"""))
+        assertTrue(api.health() is ApiResult.Http)
+
+        server.enqueue(json("""{"status":"degraded"}"""))
+        assertTrue(api.health() is ApiResult.Http)
+    }
+
+    @Test
+    fun oversizedResponsesAreRejectedWithoutOom() = runBlocking {
+        val oversizedHealth = "a".repeat((MAX_HEALTH_RESPONSE_BYTES + 1).toInt())
+        server.enqueue(MockResponse().setResponseCode(200).setBody(oversizedHealth))
+        val healthRes = api.health()
+        assertTrue(healthRes is ApiResult.Network)
+        assertTrue((healthRes as ApiResult.Network).error is ResponseTooLargeException)
+
+        // Chunked response without Content-Length exceeding MAX_HEALTH_RESPONSE_BYTES.
+        val chunkedHealth = MockResponse()
+            .setResponseCode(200)
+            .setChunkedBody(Buffer().writeUtf8(oversizedHealth), 4096)
+        server.enqueue(chunkedHealth)
+        val chunkedRes = api.health()
+        assertTrue(chunkedRes is ApiResult.Network)
+        assertTrue((chunkedRes as ApiResult.Network).error is ResponseTooLargeException)
+
+        // Oversized JSON response exceeding MAX_JSON_RESPONSE_BYTES.
+        val oversizedJson = "x".repeat((MAX_JSON_RESPONSE_BYTES + 1).toInt())
+        server.enqueue(MockResponse().setResponseCode(200).setBody(oversizedJson))
+        val jsonRes = api.me()
+        assertTrue(jsonRes is ApiResult.Network)
+        assertTrue((jsonRes as ApiResult.Network).error is ResponseTooLargeException)
+    }
+
+    @Test
+    fun coroutineCancellationCancelsInFlightOkHttpCall() = runBlocking {
+        // Server accepts the request but never sends a response.
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val cancelled = CountDownLatch(1)
+        val startMs = System.nanoTime()
+
+        val job = launch(Dispatchers.IO) {
+            try {
+                api.me()
+            } catch (e: CancellationException) {
+                cancelled.countDown()
+                throw e
+            }
+        }
+
+        // Wait until the server actually receives the HTTP request.
+        assertEquals("/v1/me", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        job.cancel()
+        job.join()
+
+        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startMs)
+        assertTrue("Expected coroutine to cancel", cancelled.await(2, TimeUnit.SECONDS))
+        assertTrue("Expected fast cancellation (<5s), took ${elapsedMs}ms", elapsedMs < 5_000)
     }
 
     @Test

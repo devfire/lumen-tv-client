@@ -84,7 +84,7 @@ class PhotoGridTest {
         .addHeader("Content-Type", "application/json")
         .setBody(body)
 
-    private fun api() = LumenApi(server.url("/"), OkHttpClient())
+    private fun api() = LumenApi(server.url("/"), directOkHttpClient())
 
     private fun grid(albumId: Long? = null) = PhotoGridViewModel(
         api(),

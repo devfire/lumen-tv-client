@@ -132,7 +132,7 @@ class ServerUrlViewModel(
      * `healthz` 200 `{"status":"ok"}` required; `readyz` 200 → ready,
      * 503 → listed but greyed. Null when unusable.
      */
-    private fun validate(api: LumenApi): Boolean? {
+    private suspend fun validate(api: LumenApi): Boolean? {
         val health = api.health()
         if (health !is ApiResult.Ok) return null
         return when (val ready = api.ready()) {
@@ -164,5 +164,5 @@ class ServerUrlViewModel(
 object ServerValidation {
     fun candidateUrl(host: String, port: Int): String = LumenApi.candidateUrl(host, port)
 
-    fun acceptsHealth(code: Int, body: String): Boolean = code == 200 && body.contains("\"ok\"")
+    fun acceptsHealth(code: Int, body: String): Boolean = LumenApi.isHealthyResponse(code, body)
 }

@@ -6,6 +6,7 @@ import coil3.size.Precision
 import com.lumen.tv.data.ImageRequests
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -34,5 +35,18 @@ class ImageRequestTest {
         val req = ImageRequests.display(context, "http://h/x", 1920, 1080)
         assertEquals(1920, (req.sizeResolver.size().width as coil3.size.Dimension.Pixels).px)
         assertEquals(1080, (req.sizeResolver.size().height as coil3.size.Dimension.Pixels).px)
+    }
+
+    @Test
+    fun imageLoaderConfiguresBoundedCaches() {
+        val app = context.applicationContext as LumenApp
+        val loader = app.newImageLoader(context)
+        try {
+            assertNotNull(loader.memoryCache)
+            assertNotNull(loader.diskCache)
+            assertEquals(IMAGE_DISK_CACHE_MAX_BYTES, loader.diskCache!!.maxSize)
+        } finally {
+            loader.shutdown()
+        }
     }
 }

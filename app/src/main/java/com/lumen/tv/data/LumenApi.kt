@@ -1,14 +1,23 @@
 package com.lumen.tv.data
 
 import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
 
 private val JsonMediaType = "application/json".toMediaType()
 
@@ -24,6 +33,11 @@ val SizeBuckets = setOf("720p", "1080p", "4k")
 const val DEFAULT_SIZE = "1080p"
 const val DEFAULT_PEEK_N = 3
 const val MAX_PEEK_N = 8
+const val MAX_JSON_RESPONSE_BYTES = 2L * 1024 * 1024
+const val MAX_HEALTH_RESPONSE_BYTES = 64L * 1024
+
+class ResponseTooLargeException(val maxBytes: Long) :
+    IOException("Response body exceeded $maxBytes bytes")
 
 /**
  * Thin OkHttp wrapper over the TV API. Slideshow calls send `album_id`
@@ -42,29 +56,29 @@ class LumenApi(
 
     // --- pairing (unauthenticated) ---
 
-    fun startPair(): ApiResult<PairStart> =
+    suspend fun startPair(): ApiResult<PairStart> =
         postJson("/v1/pair", "{}")
 
-    fun pollPair(deviceCode: String): ApiResult<PairPoll> {
+    suspend fun pollPair(deviceCode: String): ApiResult<PairPoll> {
         if (deviceCode.isEmpty()) {
             return ApiResult.Http(ApiErrorCode.BadRequest, status = 400)
         }
-        return postJson("/v1/pair/poll", """{"device_code":"${deviceCode.jsonEscape()}"}""")
+        return postJson("/v1/pair/poll", LumenJson.encodeToString(PairPollRequest(deviceCode)))
     }
 
     // --- TV API (authenticated via shared-client interceptor) ---
 
-    fun me(): ApiResult<Me> = getJson("/v1/me")
+    suspend fun me(): ApiResult<Me> = getJson("/v1/me")
 
-    fun albums(): ApiResult<Albums> = getJson("/v1/albums")
+    suspend fun albums(): ApiResult<Albums> = getJson("/v1/albums")
 
-    fun slideNext(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+    suspend fun slideNext(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
         getJson("/v1/slideshow/next", slideParams(position, size, albumId))
 
-    fun slidePrev(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+    suspend fun slidePrev(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
         getJson("/v1/slideshow/prev", slideParams(position, size, albumId))
 
-    fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Peek> {
+    suspend fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Peek> {
         val params = slideParams(position, size, albumId).toMutableList()
         params += "n" to n.coerceIn(1, MAX_PEEK_N).toString()
         return getJson("/v1/slideshow/peek", params)
@@ -73,13 +87,13 @@ class LumenApi(
     // --- setup validation (unauthenticated) ---
 
     /** `GET /healthz` must be 200 `{"status":"ok"}`. */
-    fun health(): ApiResult<Unit> = getRaw("/healthz").flatMap { code, body ->
-        if (code == 200 && body.contains("\"ok\"")) ApiResult.Ok(Unit)
+    suspend fun health(): ApiResult<Unit> = getRaw("/healthz", MAX_HEALTH_RESPONSE_BYTES).flatMap { code, body ->
+        if (isHealthyResponse(code, body)) ApiResult.Ok(Unit)
         else ApiResult.Http(ApiErrorCode.Unknown("unhealthy"), code)
     }
 
     /** `GET /readyz`: 200 ready; 503 listed-but-greyed; anything else unusable. */
-    fun ready(): ApiResult<Boolean> = getRaw("/readyz").flatMap { code, _ ->
+    suspend fun ready(): ApiResult<Boolean> = getRaw("/readyz", MAX_HEALTH_RESPONSE_BYTES).flatMap { code, _ ->
         when (code) {
             200 -> ApiResult.Ok(true)
             503 -> ApiResult.Ok(false)
@@ -102,12 +116,19 @@ class LumenApi(
 
     // --- plumbing ---
 
-    private inline fun <reified T> getJson(path: String, params: List<Pair<String, String>> = emptyList()): ApiResult<T> {
+    private data class RawResponse(
+        val code: Int,
+        val isSuccessful: Boolean,
+        val retryAfter: String?,
+        val body: String,
+    )
+
+    private suspend inline fun <reified T> getJson(path: String, params: List<Pair<String, String>> = emptyList()): ApiResult<T> {
         val url = url(path, params)
         return execute(Request.Builder().url(url).get().build())
     }
 
-    private inline fun <reified T> postJson(path: String, json: String): ApiResult<T> {
+    private suspend inline fun <reified T> postJson(path: String, json: String): ApiResult<T> {
         val req = Request.Builder()
             .url(url(path))
             .post(json.toRequestBody(JsonMediaType))
@@ -115,35 +136,64 @@ class LumenApi(
         return execute(req)
     }
 
-    private fun getRaw(path: String): ApiResult<Pair<Int, String>> {
+    private suspend fun getRaw(path: String, maxBytes: Long = MAX_HEALTH_RESPONSE_BYTES): ApiResult<Pair<Int, String>> {
         val req = Request.Builder().url(url(path)).get().build()
-        return try {
-            client.newCall(req).execute().use { resp ->
-                ApiResult.Ok(resp.code to (resp.body?.string() ?: ""))
-            }
-        } catch (e: IOException) {
-            ApiResult.Network(e)
+        return when (val raw = executeRaw(req, maxBytes)) {
+            is ApiResult.Ok -> ApiResult.Ok(raw.value.code to raw.value.body)
+            is ApiResult.Http -> raw
+            is ApiResult.Network -> raw
         }
     }
 
-    private inline fun <reified T> execute(req: Request): ApiResult<T> {
-        val resp = try {
-            client.newCall(req).execute()
-        } catch (e: IOException) {
-            return ApiResult.Network(e)
+    private suspend inline fun <reified T> execute(req: Request): ApiResult<T> {
+        val raw = when (val res = executeRaw(req, MAX_JSON_RESPONSE_BYTES)) {
+            is ApiResult.Ok -> res.value
+            is ApiResult.Http -> return res
+            is ApiResult.Network -> return res
         }
-        return resp.use {
-            val body = it.body?.string() ?: ""
-            if (!it.isSuccessful) {
-                return errorResult(it.code, it.header("Retry-After"), body)
+        if (!raw.isSuccessful) {
+            return errorResult(raw.code, raw.retryAfter, raw.body)
+        }
+        return try {
+            ApiResult.Ok(LumenJson.decodeFromString<T>(raw.body))
+        } catch (e: SerializationException) {
+            ApiResult.Http(ApiErrorCode.Unknown("decode_error"), raw.code)
+        } catch (e: IllegalArgumentException) {
+            ApiResult.Http(ApiErrorCode.Unknown("decode_error"), raw.code)
+        }
+    }
+
+    private suspend fun executeRaw(req: Request, maxBytes: Long): ApiResult<RawResponse> {
+        return try {
+            val raw = suspendCancellableCoroutine<RawResponse> { cont ->
+                val call = client.newCall(req)
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            val result = response.use { resp ->
+                                val body = resp.body.readBoundedUtf8(call, maxBytes)
+                                RawResponse(
+                                    code = resp.code,
+                                    isSuccessful = resp.isSuccessful,
+                                    retryAfter = resp.header("Retry-After"),
+                                    body = body,
+                                )
+                            }
+                            if (cont.isActive) cont.resume(result)
+                        } catch (e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+                    }
+                })
             }
-            try {
-                ApiResult.Ok(LumenJson.decodeFromString<T>(body))
-            } catch (e: SerializationException) {
-                ApiResult.Http(ApiErrorCode.Unknown("decode_error"), it.code)
-            } catch (e: IllegalArgumentException) {
-                ApiResult.Http(ApiErrorCode.Unknown("decode_error"), it.code)
-            }
+            ApiResult.Ok(raw)
+        } catch (e: IOException) {
+            ApiResult.Network(e)
         }
     }
 
@@ -191,7 +241,42 @@ class LumenApi(
             val formattedHost = if (':' in stripped) "[$stripped]" else stripped
             return "http://$formattedHost:$port"
         }
+
+        /** True iff `GET /healthz` returned HTTP 200 with JSON `{"status":"ok"}`. */
+        fun isHealthyResponse(code: Int, body: String): Boolean {
+            if (code != 200) return false
+            return try {
+                LumenJson.decodeFromString<HealthStatus>(body).status == "ok"
+            } catch (_: SerializationException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+        }
     }
+}
+
+private fun ResponseBody.readBoundedUtf8(call: Call, maxBytes: Long): String {
+    val contentLength = contentLength()
+    if (contentLength > maxBytes) {
+        call.cancel()
+        throw ResponseTooLargeException(maxBytes)
+    }
+    val source = source()
+    val buffer = Buffer()
+    var total = 0L
+    val limit = maxBytes + 1
+    while (total < limit) {
+        val read = source.read(buffer, limit - total)
+        if (read == -1L) break
+        total += read
+    }
+    if (total > maxBytes) {
+        call.cancel()
+        throw ResponseTooLargeException(maxBytes)
+    }
+    val charset = contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+    return buffer.readString(charset)
 }
 
 private fun HttpUrl.normalizeBase(): HttpUrl {
@@ -206,5 +291,3 @@ private inline fun <R> ApiResult<Pair<Int, String>>.flatMap(
     is ApiResult.Http -> this
     is ApiResult.Network -> this
 }
-
-private fun String.jsonEscape(): String = replace("\\", "\\\\").replace("\"", "\\\"")

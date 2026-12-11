@@ -83,9 +83,13 @@ class SettingsViewModelTest {
         SettingsViewModel(
             app = ApplicationProvider.getApplicationContext(),
             sessionStore = store,
-            apiFor = { raw -> LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, http.client) } },
+            apiFor = { raw ->
+                LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, directOkHttpClient(http.client.newBuilder())) }
+            },
             migrationApiFor = { raw ->
-                LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, http.clientForOrigin(it)) }
+                LumenApi.normalizeBaseUrl(raw)?.let {
+                    LumenApi(it, directOkHttpClient(http.clientForOrigin(it).newBuilder()))
+                }
             },
             io = Dispatchers.Main,
             onSignedOut = onSignedOut,

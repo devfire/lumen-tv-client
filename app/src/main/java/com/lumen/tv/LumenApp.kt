@@ -3,9 +3,17 @@ package com.lumen.tv
 import android.app.Application
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import coil3.annotation.ExperimentalCoilApi
+import coil3.disk.DiskCache
+import coil3.disk.directory
+import coil3.memory.MemoryCache
+import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.SessionStore
+
+internal const val IMAGE_MEMORY_CACHE_PERCENT = 0.20
+internal const val IMAGE_DISK_CACHE_MAX_BYTES = 128L * 1024 * 1024
 
 /** Application-wide singleton graph (no DI framework in this milestone). */
 class LumenApp : Application(), SingletonImageLoader.Factory {
@@ -20,10 +28,27 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
 
     val sessionStore: SessionStore by lazy { SessionStore(this) }
 
+    @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader =
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { sharedHttp.client }))
+                add(
+                    OkHttpNetworkFetcherFactory(
+                        callFactory = { sharedHttp.client },
+                        cacheStrategy = { CacheControlCacheStrategy() },
+                    ),
+                )
+            }
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, IMAGE_MEMORY_CACHE_PERCENT)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(context.cacheDir.resolve("image_cache"))
+                    .maxSizeBytes(IMAGE_DISK_CACHE_MAX_BYTES)
+                    .build()
             }
             .build()
 }

@@ -74,6 +74,7 @@ class SlideshowViewModel(
     val state: StateFlow<SlideshowUiState> = _state.asStateFlow()
 
     private var advanceJob: Job? = null
+    private var fetchJob: Job? = null
     private var prefetchJob: Job? = null
     private var skipJob: Job? = null
     private var loadGen = 0
@@ -107,7 +108,7 @@ class SlideshowViewModel(
         consecutiveSkips = 0
         val gen = ++loadGen
         cancelInFlight()
-        viewModelScope.launch {
+        fetchJob = viewModelScope.launch {
             val pos = _state.value.slide?.position
             fetch(apiCall = { api.slidePrev(pos, _state.value.sizeBucket, albumId) }, gen = gen, allowRefetch = true)
         }
@@ -247,10 +248,10 @@ class SlideshowViewModel(
         }
     }
 
-    private fun move(call: (Long?) -> ApiResult<Slide>) {
+    private fun move(call: suspend (Long?) -> ApiResult<Slide>) {
         val gen = ++loadGen
         cancelInFlight()
-        viewModelScope.launch {
+        fetchJob = viewModelScope.launch {
             fetch(apiCall = { call(_state.value.slide?.position) }, gen = gen, allowRefetch = true)
         }
     }
@@ -385,7 +386,7 @@ class SlideshowViewModel(
         val slide = _state.value.slide ?: return
         val gen = ++loadGen
         cancelInFlight()
-        viewModelScope.launch {
+        fetchJob = viewModelScope.launch {
             val beforeCurrent = if (slide.total > 0) (slide.position + 1) % slide.total else slide.position
             when (val res = withContext(io) { api.slidePrev(beforeCurrent, size, albumId) }) {
                 is ApiResult.Ok -> {
@@ -453,6 +454,7 @@ class SlideshowViewModel(
 
     private fun cancelInFlight() {
         advanceJob?.cancel()
+        fetchJob?.cancel()
         prefetchJob?.cancel()
         skipJob?.cancel()
     }

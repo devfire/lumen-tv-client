@@ -12,6 +12,16 @@ import kotlinx.serialization.Serializable
  */
 
 @Serializable
+data class PairPollRequest(
+    val device_code: String,
+)
+
+@Serializable
+data class HealthStatus(
+    val status: String,
+)
+
+@Serializable
 data class PairStart(
     val device_code: String,
     val user_code: String,

@@ -84,7 +84,7 @@ class SlideshowImageErrorTest {
         )
 
     private fun vm(albumId: Long? = null): SlideshowViewModel {
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         return SlideshowViewModel(
             api,
             store,
@@ -220,7 +220,7 @@ class SlideshowImageErrorTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         store.setPairing("tok", 1, "T")
         var tokenAtCallback: String? = "unset"
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         val viewModel = SlideshowViewModel(
             api,
             store,

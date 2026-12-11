@@ -75,7 +75,7 @@ class PairingViewModelTest {
     }
 
     private fun vm(onApproved: () -> Unit = {}): PairingViewModel {
-        val api = LumenApi(server.url("/"), OkHttpClient())
+        val api = LumenApi(server.url("/"), directOkHttpClient())
         return PairingViewModel(
             api,
             store,
@@ -152,7 +152,7 @@ class PairingViewModelTest {
         val deadUrl = server.url("/")
         server.shutdown()
 
-        val api = LumenApi(deadUrl, OkHttpClient())
+        val api = LumenApi(deadUrl, directOkHttpClient())
         val viewModel = PairingViewModel(
             api,
             store,
