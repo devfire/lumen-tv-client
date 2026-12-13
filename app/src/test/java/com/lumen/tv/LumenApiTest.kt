@@ -8,12 +8,14 @@ import com.lumen.tv.data.LumenJson
 import com.lumen.tv.data.MAX_HEALTH_RESPONSE_BYTES
 import com.lumen.tv.data.MAX_JSON_RESPONSE_BYTES
 import com.lumen.tv.data.Me
+import com.lumen.tv.data.MediaKind
 import com.lumen.tv.data.PairPoll
 import com.lumen.tv.data.PairPollRequest
 import com.lumen.tv.data.PairStart
 import com.lumen.tv.data.Peek
 import com.lumen.tv.data.ResponseTooLargeException
 import com.lumen.tv.data.Slide
+import com.lumen.tv.data.mediaKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -132,6 +134,47 @@ class LumenApiTest {
         assertTrue(path.startsWith("/v1/slideshow/next?"))
         assertTrue(path.contains("position=4"))
         assertTrue(path.contains("size=1080p"))
+    }
+
+    @Test
+    fun slideItemDecodesVideoPhotoAndLegacy() = runBlocking {
+        // (a) Video item with kind=video and video_url.
+        server.enqueue(
+            json(
+                """{"position":0,"total":3,"item":{"id":10,"kind":"video","taken_at":1700000000000,
+                   |"tz_offset":0,"image_url":"/v1/media/10/image?size=1080p",
+                   |"video_url":"/v1/media/10/video"}}""".trimMargin(),
+            ),
+        )
+        // (b) Photo item without video_url.
+        server.enqueue(
+            json(
+                """{"position":1,"total":3,"item":{"id":11,"kind":"photo","taken_at":1700000000000,
+                   |"tz_offset":0,"image_url":"/v1/media/11/image?size=1080p"}}""".trimMargin(),
+            ),
+        )
+        // (c) Legacy payload with neither kind nor video_url.
+        server.enqueue(
+            json(
+                """{"position":2,"total":3,"item":{"id":12,"taken_at":1700000000000,
+                   |"tz_offset":0,"image_url":"/v1/media/12/image?size=1080p"}}""".trimMargin(),
+            ),
+        )
+
+        val video = (api.slideNext(0) as ApiResult.Ok<Slide>).value.item
+        assertEquals("video", video.kind)
+        assertEquals(MediaKind.Video, video.mediaKind())
+        assertEquals("/v1/media/10/video", video.video_url)
+
+        val photo = (api.slideNext(1) as ApiResult.Ok<Slide>).value.item
+        assertEquals("photo", photo.kind)
+        assertEquals(MediaKind.Photo, photo.mediaKind())
+        assertNull(photo.video_url)
+
+        val legacy = (api.slideNext(2) as ApiResult.Ok<Slide>).value.item
+        assertEquals("photo", legacy.kind)
+        assertEquals(MediaKind.Photo, legacy.mediaKind())
+        assertNull(legacy.video_url)
     }
 
     @Test

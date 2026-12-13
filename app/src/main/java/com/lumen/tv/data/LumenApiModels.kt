@@ -91,7 +91,26 @@ data class SlideItem(
     val location: String? = null,
     /** Always `/v1/media/{id}/image?size=`; resolve against baseUrl. */
     val image_url: String,
+    /** Raw wire string (`photo|video|other`); map via [mediaKind]. */
+    val kind: String = "photo",
+    /** `/v1/media/{id}/video` for videos; omitted otherwise. Resolve against baseUrl. */
+    val video_url: String? = null,
 )
+
+enum class MediaKind {
+    Photo,
+    Video,
+    Other,
+    Unknown,
+}
+
+/** Server emits `photo|video|other`; anything else is [MediaKind.Unknown]. */
+fun SlideItem.mediaKind(): MediaKind = when (kind) {
+    "photo" -> MediaKind.Photo
+    "video" -> MediaKind.Video
+    "other" -> MediaKind.Other
+    else -> MediaKind.Unknown
+}
 
 @Serializable
 data class Slide(

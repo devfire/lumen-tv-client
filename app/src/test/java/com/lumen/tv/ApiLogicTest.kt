@@ -5,9 +5,12 @@ import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.MeAccount
+import com.lumen.tv.data.MediaKind
+import com.lumen.tv.data.SlideItem
 import com.lumen.tv.data.accountStatus
 import com.lumen.tv.data.captureTime
 import com.lumen.tv.data.isTransient
+import com.lumen.tv.data.mediaKind
 import com.lumen.tv.discovery.LumenNsdDiscovery
 import com.lumen.tv.discovery.ResolveQueue
 import com.lumen.tv.discovery.matchesLumenServiceType
@@ -64,6 +67,15 @@ class ApiLogicTest {
         assertEquals(AccountStatus.Ok, MeAccount(1, "google", "a@b.c", "ok").accountStatus())
         assertEquals(AccountStatus.NeedsRelink, MeAccount(1, "g", null, "needs_relink").accountStatus())
         assertEquals(AccountStatus.Unknown, MeAccount(1, "g", null, "future").accountStatus())
+    }
+
+    @Test
+    fun mediaKindMapping() {
+        fun item(kind: String) = SlideItem(id = 1, taken_at = 0, tz_offset = 0, image_url = "/x", kind = kind)
+        assertEquals(MediaKind.Photo, item("photo").mediaKind())
+        assertEquals(MediaKind.Video, item("video").mediaKind())
+        assertEquals(MediaKind.Other, item("other").mediaKind())
+        assertEquals(MediaKind.Unknown, item("live_photo").mediaKind())
     }
 
     @Test
