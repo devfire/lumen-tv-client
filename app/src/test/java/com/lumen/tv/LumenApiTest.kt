@@ -351,6 +351,10 @@ class LumenApiTest {
             server.url("/v1/media/3/image?size=1080p").toString(),
             api.resolve("/v1/media/3/image?size=1080p"),
         )
+        assertEquals(
+            server.url("/v1/media/3/video").toString(),
+            api.resolve("/v1/media/3/video"),
+        )
     }
 
     @Test
@@ -358,11 +362,15 @@ class LumenApiTest {
         assertNull(api.resolve("http://attacker.example/v1/media/3/image"))
         assertNull(api.resolve("https://attacker.example/v1/media/3/image"))
         assertNull(api.resolve("//attacker.example/v1/media/3/image"))
+        assertNull(api.resolve("https://attacker.example/v1/media/3/video"))
+        assertNull(api.resolve("//attacker.example/v1/media/3/video"))
+        assertNull(api.resolve("https://r1---sn-example.googlevideo.com/videoplayback"))
         assertNull(api.resolve("/v1/media/../../v1/me"))
         assertNull(api.resolve("/v1/me"))
         assertNull(api.resolve("v1/media/3/image"))
         assertNull(api.resolve(""))
         assertNull(api.resolve("${server.url("/v1/media/3/image")}"))
+        assertNull(api.resolve("${server.url("/v1/media/3/video")}"))
     }
 
     @Test
@@ -441,6 +449,32 @@ class LumenApiTest {
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}"))
         http.client.newCall(Request.Builder().url(server.url("/v1/me")).build()).execute().close()
         assertNull(server.takeRequest().getHeader("Authorization"))
+    }
+
+    @Test
+    fun videoClientClearsReadTimeoutAndKeepsSameOriginAuth() {
+        val otherServer = MockWebServer()
+        otherServer.start()
+        try {
+            val http = HttpClient(
+                tokenSnapshot = { "secret-tok" },
+                serverOriginSnapshot = { server.url("/") },
+            )
+            assertEquals(30_000, http.client.readTimeoutMillis)
+            assertEquals(0, http.videoClient.readTimeoutMillis)
+            assertEquals(http.client.interceptors.size, http.videoClient.interceptors.size)
+
+            server.enqueue(MockResponse().setResponseCode(200))
+            otherServer.enqueue(MockResponse().setResponseCode(200))
+
+            http.videoClient.newCall(Request.Builder().url(server.url("/v1/media/3/video")).build()).execute().close()
+            http.videoClient.newCall(Request.Builder().url(otherServer.url("/v1/media/3/video")).build()).execute().close()
+
+            assertEquals("Bearer secret-tok", server.takeRequest().getHeader("Authorization"))
+            assertNull(otherServer.takeRequest().getHeader("Authorization"))
+        } finally {
+            otherServer.shutdown()
+        }
     }
 
 }

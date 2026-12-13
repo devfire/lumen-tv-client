@@ -1,6 +1,8 @@
 package com.lumen.tv
 
 import android.app.Application
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -24,6 +26,12 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
             tokenSnapshot = { sessionStore.cachedToken },
             serverOriginSnapshot = { sessionStore.cachedServerOrigin },
         )
+    }
+
+    /** Authenticated streaming data source for ExoPlayer video playback (no read timeout). */
+    @get:androidx.annotation.OptIn(UnstableApi::class)
+    val videoDataSourceFactory: OkHttpDataSource.Factory by lazy {
+        OkHttpDataSource.Factory(sharedHttp.videoClient)
     }
 
     val sessionStore: SessionStore by lazy { SessionStore(this) }

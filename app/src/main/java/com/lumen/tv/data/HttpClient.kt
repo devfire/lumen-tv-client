@@ -44,6 +44,15 @@ class HttpClient(
         .build()
 
     /**
+     * Derived [OkHttpClient] (sharing connection pool, dispatcher, and the
+     * same-origin auth interceptor) with no read timeout for long-lived video
+     * streams and slow seeks.
+     */
+    val videoClient: OkHttpClient = client.newBuilder()
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build()
+
+    /**
      * Derived [OkHttpClient] (sharing connection pool and dispatcher) whose auth
      * interceptor is scoped strictly to [origin]. Used only after explicit user
      * confirmation when migrating an existing token to a new server IP.
