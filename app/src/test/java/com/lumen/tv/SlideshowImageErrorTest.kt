@@ -4,7 +4,9 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.SlideshowViewModel
+import com.lumen.tv.ui.resolveVideoUrl
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -363,5 +365,19 @@ class SlideshowImageErrorTest {
         runCurrent()
 
         assertEquals(1L, viewModel.state.value.slide!!.position)
+    }
+
+    @Test
+    fun resolveVideoUrlBranchesOnKindAndSafePath() {
+        val api = LumenApi(server.url("/"), directOkHttpClient())
+        val base = SlideItem(id = 7, taken_at = 1, tz_offset = 0, image_url = "/v1/media/7/image?size=1080p")
+
+        assertEquals(
+            server.url("/v1/media/7/video").toString(),
+            resolveVideoUrl(base.copy(kind = "video", video_url = "/v1/media/7/video"), api),
+        )
+        assertNull(resolveVideoUrl(base.copy(kind = "photo", video_url = "/v1/media/7/video"), api))
+        assertNull(resolveVideoUrl(base.copy(kind = "video", video_url = null), api))
+        assertNull(resolveVideoUrl(base.copy(kind = "video", video_url = "https://evil.example/v.mp4"), api))
     }
 }
