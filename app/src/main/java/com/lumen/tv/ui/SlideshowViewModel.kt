@@ -13,6 +13,9 @@ import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.Slide
 import com.lumen.tv.data.accountStatus
 import com.lumen.tv.data.isTransient
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.HttpDataSource
+import java.io.IOException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,6 +29,42 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Action for a Media3 [PlaybackException] on a video slide. */
+internal sealed interface VideoErrorAction {
+    data object SignOut : VideoErrorAction
+    data object Retry : VideoErrorAction
+    data class Skip(val notice: String, val relink: Boolean = false) : VideoErrorAction
+}
+
+/**
+ * Classifies Media3 [PlaybackException] with photo error parity, without
+ * quality demotion: HTTP status maps 401→sign-out, 404/413→skip,
+ * 409→relink+skip, else retry; IO/stall→retry; codec/container/other→skip.
+ */
+internal fun classifyVideoError(error: PlaybackException): VideoErrorAction {
+    val http = generateSequence<Throwable>(error.cause) { it.cause }
+        .take(8)
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()
+    if (http != null) {
+        return when (http.responseCode) {
+            401 -> VideoErrorAction.SignOut
+            404 -> VideoErrorAction.Skip("Video unavailable — skipped")
+            409 -> VideoErrorAction.Skip("Account needs relink — skipped", relink = true)
+            413 -> VideoErrorAction.Skip("Video too large — skipped")
+            else -> VideoErrorAction.Retry
+        }
+    }
+    val isIoOrStall = error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+        error.errorCode in 2000..2999 ||
+        generateSequence<Throwable>(error.cause) { it.cause }.take(8).any { it is IOException }
+    return if (isIoOrStall) {
+        VideoErrorAction.Retry
+    } else {
+        VideoErrorAction.Skip("Video could not be played — skipped")
+    }
+}
 
 /** Capped reconnect backoff: 5 → 10 → 20 → 60 s, reset on success. */
 fun reconnectDelayMs(attempt: Int): Long = when {
@@ -179,11 +218,26 @@ class SlideshowViewModel(
         }
     }
 
+    /** ExoPlayer `onPlayerError`: mirror photo error semantics without 720p demotion. */
+    fun onVideoError(error: PlaybackException) {
+        when (val action = classifyVideoError(error)) {
+            VideoErrorAction.SignOut -> signOut()
+            VideoErrorAction.Retry -> retrySameImage()
+            is VideoErrorAction.Skip -> {
+                if (action.relink) {
+                    _state.update { it.copy(relinkBanner = true) }
+                }
+                skipBroken(action.notice)
+            }
+        }
+    }
+
     /** Coil `onError` with a non-HTTP failure (offline, timeout): retry the same image. */
     fun onImageNetworkError() = retrySameImage()
 
-    /** Decode/`OutOfMemoryError`: demote to 720p once, never on HTTP errors. */
+    /** Decode/`OutOfMemoryError`: demote to 720p once, never on HTTP errors or videos. */
     fun onImageDecodeFailure() {
+        if (isCurrentSlideVideo()) return
         if (_state.value.sizeBucket == FALLBACK_SIZE || imageRetried) {
             skipBroken("Photo could not be shown — skipped")
             return

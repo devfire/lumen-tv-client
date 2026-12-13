@@ -287,13 +287,14 @@ fun SlideshowScreen(
                 VideoSlide(
                     slideId = slide.item.id,
                     videoUrl = videoUrl,
+                    retryNonce = state.imageRetryNonce,
                     posterRequest = request,
                     imageLoader = imageLoader,
                     playing = state.playing,
                     videoDataSourceFactory = videoDataSourceFactory,
                     onReady = vm::onVideoReady,
                     onEnded = vm::onVideoEnded,
-                    onError = { /* Wired in video-error-parity issue (#15). */ },
+                    onError = vm::onVideoError,
                 )
             } else if (request != null) {
                 AsyncImage(
@@ -385,6 +386,7 @@ fun SlideshowScreen(
 private fun VideoSlide(
     slideId: Long,
     videoUrl: String,
+    retryNonce: Int,
     posterRequest: ImageRequest?,
     imageLoader: ImageLoader,
     playing: Boolean,
@@ -397,9 +399,9 @@ private fun VideoSlide(
     val currentOnReady by rememberUpdatedState(onReady)
     val currentOnEnded by rememberUpdatedState(onEnded)
     val currentOnError by rememberUpdatedState(onError)
-    var firstFrameRendered by remember(slideId) { mutableStateOf(false) }
+    var firstFrameRendered by remember(slideId, retryNonce) { mutableStateOf(false) }
 
-    val player = remember(slideId, videoUrl) {
+    val player = remember(slideId, videoUrl, retryNonce) {
         ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(videoDataSourceFactory))
             .build()

@@ -1,13 +1,21 @@
 package com.lumen.tv
 
+import androidx.annotation.OptIn
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.HttpDataSource
 import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.SlideshowViewModel
+import com.lumen.tv.ui.VideoErrorAction
+import com.lumen.tv.ui.classifyVideoError
 import com.lumen.tv.ui.resolveVideoUrl
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -85,14 +93,27 @@ class SlideshowImageErrorTest {
               |"image_url":"/v1/media/$pos/image?size=1080p"}}""".trimMargin(),
         )
 
-    private fun videoSlide(pos: Long): MockResponse = MockResponse().setResponseCode(200)
+    private fun videoSlide(pos: Long, total: Long = 5): MockResponse = MockResponse().setResponseCode(200)
         .addHeader("Content-Type", "application/json")
         .setBody(
-            """{"position":$pos,"total":5,
+            """{"position":$pos,"total":$total,
               |"item":{"id":$pos,"taken_at":1,"tz_offset":0,
               |"image_url":"/v1/media/$pos/image?size=1080p",
               |"kind":"video","video_url":"/v1/media/$pos/video"}}""".trimMargin(),
         )
+
+    @OptIn(UnstableApi::class)
+    private fun httpVideoError(code: Int): PlaybackException {
+        val cause = HttpDataSource.InvalidResponseCodeException(
+            code,
+            null,
+            null,
+            emptyMap(),
+            DataSpec.Builder().setUri("http://localhost/v1/media/0/video").build(),
+            ByteArray(0),
+        )
+        return PlaybackException("HTTP $code", cause, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+    }
 
     private fun vm(albumId: Long? = null): SlideshowViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
@@ -461,5 +482,96 @@ class SlideshowImageErrorTest {
         runCurrent()
         assertTrue(viewModel.state.value.playing)
         assertEquals(1L, viewModel.state.value.slide!!.position)
+    }
+
+    @OptIn(UnstableApi::class)
+    @Test
+    fun classifyVideoErrorMapsHttpIoAndCodecErrors() {
+        assertEquals(VideoErrorAction.SignOut, classifyVideoError(httpVideoError(401)))
+
+        val notFound = classifyVideoError(httpVideoError(404)) as VideoErrorAction.Skip
+        assertFalse(notFound.relink)
+
+        val relink = classifyVideoError(httpVideoError(409)) as VideoErrorAction.Skip
+        assertTrue(relink.relink)
+
+        val tooLarge = classifyVideoError(httpVideoError(413)) as VideoErrorAction.Skip
+        assertFalse(tooLarge.relink)
+
+        assertEquals(VideoErrorAction.Retry, classifyVideoError(httpVideoError(502)))
+        assertEquals(
+            VideoErrorAction.Retry,
+            classifyVideoError(
+                PlaybackException("io", IOException("reset"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
+            ),
+        )
+        assertEquals(
+            VideoErrorAction.Retry,
+            classifyVideoError(PlaybackException("stall", null, PlaybackException.ERROR_CODE_TIMEOUT)),
+        )
+
+        val codec = classifyVideoError(
+            PlaybackException("codec", null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED),
+        ) as VideoErrorAction.Skip
+        assertFalse(codec.relink)
+    }
+
+    @Test
+    fun video401SignsOutAfterClearingToken() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setPairing("tok", 1, "T")
+        server.enqueue(me())
+        server.enqueue(videoSlide(0))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+
+        viewModel.onVideoError(httpVideoError(401))
+        runCurrent()
+
+        assertTrue(unauthorized)
+        assertNull(store.cachedToken)
+        assertNull(store.session.first().deviceToken)
+    }
+
+    @Test
+    fun videoErrorsRetrySkipAndPauseAtCapWithoutDemotion() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(0, total = 2))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        val nonceBefore = viewModel.state.value.imageRetryNonce
+        val requestsBeforeRetry = server.requestCount
+
+        // 502 retries same video via nonce without advancing or demoting.
+        viewModel.onVideoError(httpVideoError(502))
+        runCurrent()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(nonceBefore + 1, viewModel.state.value.imageRetryNonce)
+        assertEquals(requestsBeforeRetry, server.requestCount)
+        assertEquals("1080p", viewModel.state.value.sizeBucket)
+
+        // 404 shows skip notice and advances without 720p demotion.
+        server.enqueue(videoSlide(1, total = 2))
+        viewModel.onVideoError(httpVideoError(404))
+        runCurrent()
+        assertTrue(viewModel.state.value.notice!!.contains("skipped"))
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertEquals("1080p", viewModel.state.value.sizeBucket)
+
+        // 409 sets relink banner and hits consecutive-skip cap (total = 2) -> pauses.
+        val requestsBeforeCap = server.requestCount
+        viewModel.onVideoError(httpVideoError(409))
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertTrue(viewModel.state.value.relinkBanner)
+        assertFalse(viewModel.state.value.playing)
+        assertTrue(viewModel.state.value.notice!!.contains("paused"))
+        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(requestsBeforeCap, server.requestCount)
     }
 }
