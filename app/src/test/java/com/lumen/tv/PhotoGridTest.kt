@@ -4,8 +4,10 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.PhotoGridViewModel
 import com.lumen.tv.ui.SlideshowViewModel
+import com.lumen.tv.ui.showsVideoBadge
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -241,5 +243,21 @@ class PhotoGridTest {
         assertEquals(0L, first.state.value.slide?.position)
         server.takeRequest()
         assertEquals("/v1/slideshow/next?size=1080p&album_id=2", server.takeRequest().path)
+    }
+
+    @Test
+    fun videoBadgeShownOnlyForVideoKind() {
+        fun item(kind: String) = SlideItem(
+            id = 1L,
+            taken_at = 1L,
+            tz_offset = 0L,
+            image_url = "/v1/media/1/image?size=720p",
+            kind = kind,
+        )
+
+        assertTrue(showsVideoBadge(item("video")))
+        assertFalse(showsVideoBadge(item("photo")))
+        assertFalse(showsVideoBadge(item("other")))
+        assertFalse(showsVideoBadge(item("live_photo")))
     }
 }
