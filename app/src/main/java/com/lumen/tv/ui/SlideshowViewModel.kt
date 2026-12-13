@@ -83,6 +83,7 @@ class SlideshowViewModel(
     private var imageRetried = false
     private var started = false
     private var signedOut = false
+    private var videoEnded = false
     private var currentIntervalSecs = 5
 
     fun start() {
@@ -119,7 +120,12 @@ class SlideshowViewModel(
         _state.update { it.copy(playing = playing) }
         if (playing) {
             consecutiveSkips = 0
-            scheduleAdvance()
+            if (videoEnded && isCurrentSlideVideo()) {
+                videoEnded = false
+                next()
+            } else {
+                scheduleAdvance()
+            }
         } else {
             advanceJob?.cancel()
         }
@@ -128,13 +134,36 @@ class SlideshowViewModel(
     /** Coil `onSuccess`: persist, warm the TV-local cache, start countdown. */
     fun onImageRendered() {
         val slide = _state.value.slide ?: return
+        markSlideReady(slide)
+        scheduleAdvance()
+    }
+
+    /** ExoPlayer `STATE_READY`: persist and prefetch without starting a photo timer. */
+    fun onVideoReady() {
+        val slide = _state.value.slide ?: return
+        videoEnded = false
+        markSlideReady(slide)
+    }
+
+    /** ExoPlayer `STATE_ENDED`: advance via [next] when playing; defer until resume if paused. */
+    fun onVideoEnded() {
+        val slide = _state.value.slide ?: return
+        if (slide.total == 0L) return
+        if (_state.value.playing) {
+            videoEnded = false
+            next()
+        } else {
+            videoEnded = true
+        }
+    }
+
+    private fun markSlideReady(slide: Slide) {
         viewModelScope.launch(io) { sessionStore.setPosition(slide.position) }
         failures = 0
         consecutiveSkips = 0
         imageRetried = false
         _state.update { it.copy(reconnecting = false, loading = false) }
         launchPrefetch(slide.position)
-        scheduleAdvance()
     }
 
     /** Coil `onError` with an HTTP status (body unavailable to the loader). */
@@ -188,10 +217,10 @@ class SlideshowViewModel(
                     if (sizeChanged) {
                         imageRetried = false
                         _state.update { it.copy(sizeBucket = bucket) }
-                        if (_state.value.slide != null) {
+                        if (_state.value.slide != null && !isCurrentSlideVideo()) {
                             refetchCurrentAt(bucket)
                         }
-                    } else if (intervalChanged && advanceJob?.isActive == true) {
+                    } else if (intervalChanged && advanceJob?.isActive == true && !isCurrentSlideVideo()) {
                         scheduleAdvance()
                     }
                 }
@@ -349,10 +378,16 @@ class SlideshowViewModel(
         }
     }
 
+    private fun isVideoSlide(slide: Slide?): Boolean =
+        resolveVideoUrl(slide?.item, api) != null
+
+    private fun isCurrentSlideVideo(): Boolean =
+        isVideoSlide(_state.value.slide)
+
     private fun scheduleAdvance() {
         advanceJob?.cancel()
         val slide = _state.value.slide ?: return
-        if (slide.total == 0L || !_state.value.playing) return
+        if (slide.total == 0L || !_state.value.playing || isVideoSlide(slide)) return
         advanceJob = viewModelScope.launch {
             delay(currentIntervalSecs * 1000L)
             move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
@@ -453,6 +488,7 @@ class SlideshowViewModel(
     }
 
     private fun cancelInFlight() {
+        videoEnded = false
         advanceJob?.cancel()
         fetchJob?.cancel()
         prefetchJob?.cancel()

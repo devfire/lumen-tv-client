@@ -291,9 +291,9 @@ fun SlideshowScreen(
                     imageLoader = imageLoader,
                     playing = state.playing,
                     videoDataSourceFactory = videoDataSourceFactory,
-                    onReady = { /* Wired in advance-semantics issue (#14). */ },
-                    onEnded = { /* Wired in advance-semantics issue (#14). */ },
-                    onError = { /* Wired in advance-semantics issue (#14). */ },
+                    onReady = vm::onVideoReady,
+                    onEnded = vm::onVideoEnded,
+                    onError = { /* Wired in video-error-parity issue (#15). */ },
                 )
             } else if (request != null) {
                 AsyncImage(

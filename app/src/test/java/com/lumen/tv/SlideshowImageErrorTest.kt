@@ -85,6 +85,15 @@ class SlideshowImageErrorTest {
               |"image_url":"/v1/media/$pos/image?size=1080p"}}""".trimMargin(),
         )
 
+    private fun videoSlide(pos: Long): MockResponse = MockResponse().setResponseCode(200)
+        .addHeader("Content-Type", "application/json")
+        .setBody(
+            """{"position":$pos,"total":5,
+              |"item":{"id":$pos,"taken_at":1,"tz_offset":0,
+              |"image_url":"/v1/media/$pos/image?size=1080p",
+              |"kind":"video","video_url":"/v1/media/$pos/video"}}""".trimMargin(),
+        )
+
     private fun vm(albumId: Long? = null): SlideshowViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return SlideshowViewModel(
@@ -379,5 +388,78 @@ class SlideshowImageErrorTest {
         assertNull(resolveVideoUrl(base.copy(kind = "photo", video_url = "/v1/media/7/video"), api))
         assertNull(resolveVideoUrl(base.copy(kind = "video", video_url = null), api))
         assertNull(resolveVideoUrl(base.copy(kind = "video", video_url = "https://evil.example/v.mp4"), api))
+    }
+
+    @Test
+    fun videoReadyPersistsPositionWithoutTimerAndEndedAdvances() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(2))
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        viewModel.onVideoReady()
+        runCurrent()
+        repeat(server.requestCount) { server.takeRequest() }
+        val requestsAfterReady = server.requestCount
+
+        assertFalse(viewModel.state.value.loading)
+        assertEquals(2L, store.session.first().position)
+
+        // Interval timer and settings changes must not advance or refetch a video.
+        advanceTimeBy(120_000)
+        runCurrent()
+        store.setSizeBucket("720p")
+        store.setIntervalSecs(5)
+        runCurrent()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("720p", viewModel.state.value.sizeBucket)
+        assertEquals(requestsAfterReady, server.requestCount)
+
+        // Ending while playing advances via next().
+        server.enqueue(slide(3))
+        viewModel.onVideoEnded()
+        runCurrent()
+        assertEquals(3L, viewModel.state.value.slide!!.position)
+    }
+
+    @Test
+    fun videoPauseBlocksEndedAdvanceUntilResume() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(0))
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        viewModel.onVideoReady()
+        runCurrent()
+        val requestsAfterReady = server.requestCount
+
+        viewModel.togglePlay()
+        assertFalse(viewModel.state.value.playing)
+
+        // Paused video does not advance on ended.
+        viewModel.onVideoEnded()
+        runCurrent()
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+        assertEquals(requestsAfterReady, server.requestCount)
+
+        // Resuming after end advances to the next slide.
+        server.enqueue(slide(1))
+        viewModel.togglePlay()
+        runCurrent()
+        assertTrue(viewModel.state.value.playing)
+        assertEquals(1L, viewModel.state.value.slide!!.position)
     }
 }
