@@ -108,6 +108,11 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     // QR rendering for the pairing verify URL (pure-Java core, no camera dep).
     implementation("com.google.zxing:core:3.5.4")
+    // Progressive H.264/AAC MP4 playback (verified minCompileSdk=36 across all three AARs).
+    val media3Version = "1.11.1"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.7.0")
