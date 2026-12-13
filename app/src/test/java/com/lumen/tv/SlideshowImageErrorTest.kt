@@ -8,11 +8,13 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
 import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.SlideshowViewModel
 import com.lumen.tv.ui.VideoErrorAction
 import com.lumen.tv.ui.classifyVideoError
+import com.lumen.tv.ui.prefetchUrls
 import com.lumen.tv.ui.resolveVideoUrl
 import java.io.File
 import java.io.IOException
@@ -573,5 +575,67 @@ class SlideshowImageErrorTest {
         assertTrue(viewModel.state.value.notice!!.contains("paused"))
         assertEquals("1080p", viewModel.state.value.sizeBucket)
         assertEquals(requestsBeforeCap, server.requestCount)
+    }
+
+    @Test
+    fun prefetchUrlsOnlyEnqueuesImageUrlsNeverVideoUrls() {
+        val api = LumenApi(server.url("/"), directOkHttpClient())
+        val entries = listOf(
+            PeekEntry(
+                position = 0,
+                item = SlideItem(
+                    id = 1,
+                    taken_at = 1,
+                    tz_offset = 0,
+                    image_url = "/v1/media/1/image?size=1080p",
+                    kind = "photo",
+                ),
+            ),
+            PeekEntry(
+                position = 1,
+                item = SlideItem(
+                    id = 2,
+                    taken_at = 2,
+                    tz_offset = 0,
+                    image_url = "/v1/media/2/image?size=1080p",
+                    kind = "video",
+                    video_url = "/v1/media/2/video",
+                ),
+            ),
+            PeekEntry(
+                position = 2,
+                item = SlideItem(
+                    id = 3,
+                    taken_at = 3,
+                    tz_offset = 0,
+                    image_url = "/v1/media/3/image?size=1080p",
+                    kind = "other",
+                    video_url = "/v1/media/3/video",
+                ),
+            ),
+            PeekEntry(
+                position = 3,
+                item = SlideItem(
+                    id = 4,
+                    taken_at = 4,
+                    tz_offset = 0,
+                    image_url = "/v1/media/4/image?size=1080p",
+                    kind = "future_kind",
+                    video_url = "/v1/media/4/video",
+                ),
+            ),
+        )
+
+        val urls = prefetchUrls(entries, api)
+        assertEquals(
+            listOf(
+                api.resolve("/v1/media/1/image?size=1080p"),
+                api.resolve("/v1/media/2/image?size=1080p"),
+                api.resolve("/v1/media/3/image?size=1080p"),
+                api.resolve("/v1/media/4/image?size=1080p"),
+            ),
+            urls,
+        )
+        assertTrue(urls.none { it.contains("/video") })
     }
 }

@@ -122,6 +122,17 @@ internal fun resolveVideoUrl(item: SlideItem?, api: LumenApi): String? =
         ?.let { api.resolve(it) }
 
 /**
+ * Resolves the Coil prefetch URLs for peeked slides.
+ *
+ * Invariant: only poster/photo `image_url` is ever prefetched, for any `kind`.
+ * Server video streams are `Cache-Control: private, no-store`, so prefetching
+ * video streams would double-download and contend with the active playback
+ * stream for bandwidth.
+ */
+internal fun prefetchUrls(entries: List<PeekEntry>, api: LumenApi): List<String> =
+    entries.mapNotNull { entry -> api.resolve(entry.item.image_url) }
+
+/**
  * Fullscreen playback. The advance countdown starts in `onSuccess` (never on
  * a fixed tick); any D-pad key cancels in-flight peek/prefetch via the VM.
  *
@@ -157,8 +168,7 @@ fun SlideshowScreen(
 
     val prefetch: (List<PeekEntry>, String) -> Unit = remember(api, screenW, screenH) {
         { entries, _ ->
-            entries.forEach { entry ->
-                val url = api.resolve(entry.item.image_url) ?: return@forEach
+            prefetchUrls(entries, api).forEach { url ->
                 imageLoader.enqueue(
                     ImageRequests.prefetch(
                         context,
