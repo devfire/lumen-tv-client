@@ -14,8 +14,9 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.SessionStore
 
-internal const val IMAGE_MEMORY_CACHE_PERCENT = 0.20
-internal const val IMAGE_DISK_CACHE_MAX_BYTES = 128L * 1024 * 1024
+internal const val IMAGE_MEMORY_CACHE_PERCENT = 0.25
+/** Deep enough to hold many 17-slide windows of bucket-sized images for FF/RW scrubbing. */
+internal const val IMAGE_DISK_CACHE_MAX_BYTES = 512L * 1024 * 1024
 
 /** Application-wide singleton graph (no DI framework in this milestone). */
 class LumenApp : Application(), SingletonImageLoader.Factory {

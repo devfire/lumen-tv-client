@@ -125,6 +125,10 @@ class SlideshowViewModel(
     private var fetchJob: Job? = null
     private var prefetchJob: Job? = null
     private var skipJob: Job? = null
+    private var jumpJob: Job? = null
+
+    /** Steps queued while a server jump is in flight; consumed as one landing jump, never per-press fetches. */
+    private var pendingDelta = 0L
     private var loadGen = 0
     private var failures = 0
     private var consecutiveSkips = 0
@@ -155,14 +159,70 @@ class SlideshowViewModel(
 
     fun next() {
         consecutiveSkips = 0
-        if (tryLocalStep(1)) return
-        move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
+        step(1)
     }
 
     fun prev() {
         consecutiveSkips = 0
-        if (tryLocalStep(-1)) return
-        move { pos -> api.slidePrev(pos, _state.value.sizeBucket, albumId) }
+        step(-1)
+    }
+
+    /**
+     * One navigation step: local window first (instant). On a window miss,
+     * steps coalesce — presses arriving while a jump fetch is in flight
+     * accumulate in [pendingDelta] and the jump loop lands once on the
+     * final position instead of fetching every intermediate slide.
+     */
+    private fun step(delta: Long) {
+        if (tryLocalStep(delta)) {
+            pendingDelta = 0 // Landed locally; any queued jump is moot.
+            return
+        }
+        pendingDelta += delta
+        if (jumpJob?.isActive == true) return // The running jump loop consumes pendingDelta.
+        launchJump()
+    }
+
+    /**
+     * Fetch the landing slide for the accumulated [pendingDelta] in one
+     * call (`slideNext` aimed one before the landing position, the same
+     * trick as resume), then keep consuming steps queued while it flew.
+     */
+    private fun launchJump() {
+        val gen = ++loadGen
+        cancelInFlight()
+        jumpJob = viewModelScope.launch {
+            while (gen == loadGen) {
+                val d = pendingDelta
+                pendingDelta = 0
+                if (d == 0L) return@launch
+                val current = _state.value.slide
+                if (current == null || current.total <= 0L) {
+                    fetch(
+                        apiCall = {
+                            if (d < 0) api.slidePrev(null, _state.value.sizeBucket, albumId)
+                            else api.slideNext(null, _state.value.sizeBucket, albumId)
+                        },
+                        gen = gen,
+                        allowRefetch = true,
+                    )
+                    return@launch
+                }
+                val landing = (current.position + d).mod(current.total)
+                if (landing == current.position) continue // Full-loop delta: already there.
+                val beforeLanding = (landing - 1).mod(current.total)
+                fetch(
+                    apiCall = { api.slideNext(beforeLanding, _state.value.sizeBucket, albumId) },
+                    gen = gen,
+                    allowRefetch = true,
+                )
+                // Loop: consume any steps pressed while this fetch was in flight.
+            }
+        }
+    }
+
+    private fun resetPendingNav() {
+        pendingDelta = 0
     }
 
     fun togglePlay() {
@@ -340,14 +400,6 @@ class SlideshowViewModel(
                     delay(retryAfterOrBackoff(null, attempt++))
                 }
             }
-        }
-    }
-
-    private fun move(call: suspend (Long?) -> ApiResult<Slide>) {
-        val gen = ++loadGen
-        cancelInFlight()
-        fetchJob = viewModelScope.launch {
-            fetch(apiCall = { call(_state.value.slide?.position) }, gen = gen, allowRefetch = true)
         }
     }
 
@@ -564,6 +616,7 @@ class SlideshowViewModel(
     private fun retrySameImage() {
         val gen = ++loadGen
         cancelInFlight()
+        resetPendingNav()
         _state.update { it.copy(reconnecting = true) }
         viewModelScope.launch {
             delay(reconnectDelayMs(failures))
@@ -582,6 +635,7 @@ class SlideshowViewModel(
         val slide = _state.value.slide ?: return
         val gen = ++loadGen
         cancelInFlight()
+        resetPendingNav()
         fetchJob = viewModelScope.launch {
             val beforeCurrent = if (slide.total > 0) (slide.position + 1) % slide.total else slide.position
             when (val res = withContext(io) { api.slidePrev(beforeCurrent, size, albumId) }) {
@@ -623,6 +677,7 @@ class SlideshowViewModel(
         }
         val gen = ++loadGen
         cancelInFlight()
+        resetPendingNav()
         clearWindow() // A broken slide may mean the order shifted; re-window from the server slide.
         _state.update { it.copy(notice = notice) }
         val backoffMs = if (consecutiveSkips <= 1) 0L else reconnectDelayMs(consecutiveSkips - 2)
@@ -644,6 +699,7 @@ class SlideshowViewModel(
         signedOut = true
         loadGen++
         cancelInFlight()
+        resetPendingNav()
         viewModelScope.launch {
             withContext(io) { sessionStore.clearToken() }
             onUnauthorized()
@@ -656,6 +712,7 @@ class SlideshowViewModel(
         fetchJob?.cancel()
         prefetchJob?.cancel()
         skipJob?.cancel()
+        jumpJob?.cancel()
     }
 
     private fun retryAfterOrBackoff(retryAfterSecs: Long?, attempt: Int): Long =

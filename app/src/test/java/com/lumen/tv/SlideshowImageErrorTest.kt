@@ -658,7 +658,50 @@ class SlideshowImageErrorTest {
         runCurrent()
 
         assertEquals(1L, viewModel.state.value.slide!!.position)
-        assertTrue(server.takeRequest().path!!.startsWith("/v1/slideshow/next"))
+        val path = server.takeRequest().path!!
+        assertTrue(path.startsWith("/v1/slideshow/next"))
+        assertTrue(path.contains("position=0")) // slideNext aimed one before the landing slide
+    }
+
+    @Test
+    fun rapidNextPressesCoalesceIntoOneLandingFetch() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0) // window holds only slide 0
+        server.enqueue(slide(3))
+        val requestsBefore = server.requestCount
+
+        // Three presses before the jump coroutine runs: one fetch, landing on 3.
+        viewModel.next()
+        viewModel.next()
+        viewModel.next()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(3L, viewModel.state.value.slide!!.position)
+        assertEquals(requestsBefore + 1, server.requestCount)
+        val path = server.takeRequest().path!!
+        assertTrue(path.startsWith("/v1/slideshow/next"))
+        assertTrue(path.contains("position=2")) // aimed one before landing position 3
+    }
+
+    @Test
+    fun rapidPrevPressesCoalesceAndWrapIntoOneLandingFetch() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0) // window holds only slide 0
+        server.enqueue(slide(3))
+        val requestsBefore = server.requestCount
+
+        // Two presses back from 0 wrap to position 3 of 5, in one fetch.
+        viewModel.prev()
+        viewModel.prev()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(3L, viewModel.state.value.slide!!.position)
+        assertEquals(requestsBefore + 1, server.requestCount)
+        assertTrue(server.takeRequest().path!!.contains("position=2"))
     }
 
     @Test
