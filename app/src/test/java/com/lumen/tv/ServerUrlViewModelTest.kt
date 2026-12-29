@@ -67,9 +67,7 @@ class ServerUrlViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun vm(
-        onConnected: () -> Unit = {},
-    ): ServerUrlViewModel {
+    private fun vm(): ServerUrlViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return ServerUrlViewModel(
             ApplicationProvider.getApplicationContext(),
@@ -79,7 +77,6 @@ class ServerUrlViewModelTest {
                 FakeDiscovery { onFound(DiscoveredServer("h", 1)) }
             },
             io = Dispatchers.Main,
-            onConnected = onConnected,
         )
     }
 
@@ -131,8 +128,7 @@ class ServerUrlViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.enqueue(json("""{"status":"ok"}"""))
         server.enqueue(json("""{"status":"ready"}"""))
-        var connected = false
-        val viewModel = vm(onConnected = { connected = true })
+        val viewModel = vm()
         // The fake discovery validation consumes the first ok/ready pair;
         // manual connect validates against this second pair.
         server.enqueue(json("{\"status\":\"ok\"}"))
@@ -143,7 +139,7 @@ class ServerUrlViewModelTest {
         advanceTimeBy(1_000)
         runCurrent()
 
-        assertTrue(connected)
+        assertEquals(Unit, viewModel.events.first())
         assertEquals(server.url("/").toString(), store.session.first().serverUrl)
     }
 
@@ -270,8 +266,7 @@ class ServerUrlViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.enqueue(json("""{"status":"ok"}"""))
         server.enqueue(json("""{"status":"not_ready"}""", code = 503))
-        var connected = false
-        val viewModel = vm(onConnected = { connected = true })
+        val viewModel = vm()
         server.enqueue(json("""{"status":"ok"}"""))
         server.enqueue(json("""{"status":"not_ready"}""", code = 503))
 
@@ -280,7 +275,6 @@ class ServerUrlViewModelTest {
         advanceTimeBy(1_000)
         runCurrent()
 
-        assertEquals(false, connected)
         assertEquals("", store.session.first().serverUrl)
         assertTrue(viewModel.state.value.error?.contains("not ready") == true)
     }

@@ -12,8 +12,10 @@ import com.lumen.tv.ui.Routes
 import com.lumen.tv.ui.initialRouteFor
 import com.lumen.tv.ui.navigateClearingBackStack
 import com.lumen.tv.ui.navigateToChangeServer
+import com.lumen.tv.ui.shouldRouteToPairingOnTokenLoss
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -124,5 +126,16 @@ class NavGraphTest {
 
         assertEquals(Routes.SERVER, nav.currentDestination?.route)
         assertFalse("SERVER should not be duplicated on the back stack", nav.popBackStack())
+    }
+
+    @Test
+    fun tokenLossRoutesToPairingOnlyFromAuthenticatedRoutes() {
+        assertTrue(shouldRouteToPairingOnTokenLoss(Routes.ALBUMS))
+        assertTrue(shouldRouteToPairingOnTokenLoss(Routes.SETTINGS))
+        assertTrue(shouldRouteToPairingOnTokenLoss(Routes.photoGrid(1L, "A")))
+        assertTrue(shouldRouteToPairingOnTokenLoss(Routes.slideshow(null, 0L)))
+        assertFalse(shouldRouteToPairingOnTokenLoss(Routes.SERVER))
+        assertFalse(shouldRouteToPairingOnTokenLoss(Routes.PAIRING))
+        assertFalse(shouldRouteToPairingOnTokenLoss(null))
     }
 }

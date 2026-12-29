@@ -54,7 +54,6 @@ class PhotoGridViewModel(
     private val sessionStore: SessionStore,
     private val albumId: Long? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onUnauthorized: () -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(PhotoGridUiState())
     val state: StateFlow<PhotoGridUiState> = _state.asStateFlow()
@@ -130,8 +129,8 @@ class PhotoGridViewModel(
     }
 
     private suspend fun signOut() {
+        // NavGraph observes the cleared token and routes to pairing.
         withContext(io) { sessionStore.clearToken() }
-        onUnauthorized()
     }
 
     companion object {
@@ -139,9 +138,8 @@ class PhotoGridViewModel(
             api: LumenApi,
             store: SessionStore,
             albumId: Long?,
-            onUnauthorized: () -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { PhotoGridViewModel(api, store, albumId, onUnauthorized = onUnauthorized) }
+            initializer { PhotoGridViewModel(api, store, albumId) }
         }
     }
 }

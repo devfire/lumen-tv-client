@@ -24,9 +24,9 @@ import com.lumen.tv.LumenApp
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SizeBucket
 @Composable
-fun SettingsScreen(app: LumenApp, onSignedOut: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(app: LumenApp, onBack: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(app, onSignedOut),
+        factory = SettingsViewModel.factory(app),
     )
     SettingsContent(vm = vm, onBack = onBack)
 }

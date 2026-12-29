@@ -137,7 +137,6 @@ class SlideshowViewModel(
     private val prefetch: (List<PeekEntry>) -> Unit = {},
     private val cancelPrefetch: (Set<Long>) -> Unit = { _ -> },
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onUnauthorized: () -> Unit = {},
     /** False on render surfaces no wider than 1080p: a stored 4k bucket is capped, never requested. */
     private val canRender4k: Boolean = true,
 ) : ViewModel() {
@@ -782,8 +781,8 @@ class SlideshowViewModel(
         cancelPrefetch(emptySet())
         resetPendingNav()
         viewModelScope.launch {
+            // NavGraph observes the cleared token and routes to pairing.
             withContext(io) { sessionStore.clearToken() }
-            onUnauthorized()
         }
     }
 
@@ -810,7 +809,6 @@ class SlideshowViewModel(
             startPosition: Long? = null,
             prefetch: (List<PeekEntry>) -> Unit = {},
             cancelPrefetch: (Set<Long>) -> Unit = { _ -> },
-            onUnauthorized: () -> Unit,
             canRender4k: Boolean = true,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -821,7 +819,6 @@ class SlideshowViewModel(
                     startPosition,
                     prefetch,
                     cancelPrefetch,
-                    onUnauthorized = onUnauthorized,
                     canRender4k = canRender4k,
                 )
             }

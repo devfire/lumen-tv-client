@@ -49,7 +49,6 @@ class PhotoGridTest {
     private lateinit var server: MockWebServer
     private lateinit var storeScope: CoroutineScope
     private lateinit var store: SessionStore
-    private var unauthorized = false
 
     @Before
     fun setUp() {
@@ -93,7 +92,6 @@ class PhotoGridTest {
         store,
         albumId,
         io = Dispatchers.Main,
-        onUnauthorized = { unauthorized = true },
     )
 
     private fun paths(count: Int): List<String> = List(count) { server.takeRequest().path ?: "" }
@@ -171,7 +169,6 @@ class PhotoGridTest {
     fun unauthorizedSignsOutAndStopsPaging() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         store.setPairing("tok", 1L, "T")
-        var tokenAtCallback: String? = "unset"
         server.enqueue(
             MockResponse().setResponseCode(401)
                 .addHeader("Content-Type", "application/json")
@@ -182,16 +179,11 @@ class PhotoGridTest {
             store,
             null,
             io = Dispatchers.Main,
-            onUnauthorized = {
-                unauthorized = true
-                tokenAtCallback = store.cachedToken
-            },
         )
         vm.start()
         runCurrent()
 
-        assertTrue(unauthorized)
-        assertNull(tokenAtCallback)
+        // Clearing the token is the sign-out; NavGraph routes to pairing on it.
         assertNull(store.cachedToken)
         assertNull(store.session.first().deviceToken)
         assertTrue(vm.state.value.entries.isEmpty())
@@ -216,7 +208,6 @@ class PhotoGridTest {
             albumId = 2,
             startPosition = 5,
             io = Dispatchers.Main,
-            onUnauthorized = {},
         )
         picked.start()
         runCurrent()
@@ -236,7 +227,6 @@ class PhotoGridTest {
             albumId = 2,
             startPosition = 0,
             io = Dispatchers.Main,
-            onUnauthorized = {},
         )
         first.start()
         runCurrent()

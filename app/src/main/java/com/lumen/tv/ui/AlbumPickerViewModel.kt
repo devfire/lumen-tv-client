@@ -17,10 +17,13 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,16 +66,21 @@ fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) 
     )
 }
 
+/** One-off album pick, emitted after the pick is persisted. */
+data class AlbumPick(val albumId: Long?, val title: String)
+
 /** Front screen after pairing: pick an album (or the whole library) to play. */
 class AlbumPickerViewModel(
     private val api: LumenApi,
     private val sessionStore: SessionStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onUnauthorized: () -> Unit = {},
-    private val onPicked: (Long?, String) -> Unit = { _, _ -> },
 ) : ViewModel() {
     private val _state = MutableStateFlow(AlbumPickerUiState())
     val state: StateFlow<AlbumPickerUiState> = _state.asStateFlow()
+
+    /** One-off pick event; the screen navigates on it. */
+    private val _events = Channel<AlbumPick>(Channel.BUFFERED)
+    val events: Flow<AlbumPick> = _events.receiveAsFlow()
     private var loadJob: Job? = null
 
     /** Advance Title → Oldest → Newest → Title and persist the choice. */
@@ -85,7 +93,7 @@ class AlbumPickerViewModel(
     fun pick(albumId: Long?, title: String) {
         viewModelScope.launch {
             withContext(io) { sessionStore.setAlbumId(albumId) }
-            onPicked(albumId, title)
+            _events.trySend(AlbumPick(albumId, title))
         }
     }
 
@@ -110,8 +118,8 @@ class AlbumPickerViewModel(
                     }
                     else -> {
                         if (res is ApiResult.Http && res.code is ApiErrorCode.Unauthorized) {
+                            // NavGraph observes the cleared token and routes to pairing.
                             withContext(io) { sessionStore.clearToken() }
-                            onUnauthorized()
                             return@launch
                         }
                         if (!res.isTransient()) {
@@ -137,10 +145,8 @@ class AlbumPickerViewModel(
         fun factory(
             api: LumenApi,
             store: SessionStore,
-            onUnauthorized: () -> Unit,
-            onPicked: (Long?, String) -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AlbumPickerViewModel(api, store, onUnauthorized = onUnauthorized, onPicked = onPicked) }
+            initializer { AlbumPickerViewModel(api, store) }
         }
     }
 }

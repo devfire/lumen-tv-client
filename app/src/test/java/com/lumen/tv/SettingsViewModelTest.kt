@@ -80,7 +80,7 @@ class SettingsViewModelTest {
             .addHeader("Content-Type", "application/json")
             .setBody(body)
 
-    private fun createVm(onSignedOut: () -> Unit = {}): SettingsViewModel =
+    private fun createVm(): SettingsViewModel =
         SettingsViewModel(
             app = ApplicationProvider.getApplicationContext(),
             sessionStore = store,
@@ -93,7 +93,6 @@ class SettingsViewModelTest {
                 }
             },
             io = Dispatchers.Main,
-            onSignedOut = onSignedOut,
         )
 
     @Test
@@ -127,8 +126,7 @@ class SettingsViewModelTest {
         newServer.enqueue(json("""{"status":"ok"}"""))
         pairedServer.enqueue(MockResponse().setResponseCode(204)) // Best-effort revoke on re-pair.
 
-        var signedOut = false
-        val vm = createVm(onSignedOut = { signedOut = true })
+        val vm = createVm()
         runCurrent()
 
         vm.onUrlChange(newServer.url("/").toString())
@@ -136,8 +134,6 @@ class SettingsViewModelTest {
         runCurrent()
         vm.switchServerAndRepair()
         runCurrent()
-
-        assertTrue(signedOut)
         assertEquals(1, newServer.requestCount) // Still only /healthz, never /v1/me.
         assertEquals(newServer.url("/").toString(), store.session.first().serverUrl)
         assertNull(store.cachedToken)
@@ -152,8 +148,7 @@ class SettingsViewModelTest {
         newServer.enqueue(json("""{"status":"ok"}"""))
         newServer.enqueue(json("""{"device_id":1,"device_name":"Den TV","item_count":5,"accounts":[]}"""))
 
-        var signedOut = false
-        val vm = createVm(onSignedOut = { signedOut = true })
+        val vm = createVm()
         runCurrent()
 
         vm.onUrlChange(newServer.url("/").toString())
@@ -161,8 +156,6 @@ class SettingsViewModelTest {
         runCurrent()
         vm.confirmMigrateToken()
         runCurrent()
-
-        assertFalse(signedOut)
         assertEquals(2, newServer.requestCount)
         assertEquals("/healthz", newServer.takeRequest().path)
         val meReq = newServer.takeRequest()
@@ -208,15 +201,12 @@ class SettingsViewModelTest {
             json("""{"error":{"code":"unauthorized","message":"revoked"}}""", code = 401),
         )
 
-        var signedOut = false
-        val vm = createVm(onSignedOut = { signedOut = true })
+        val vm = createVm()
         runCurrent()
 
         vm.onUrlChange(baseUrl.trimEnd('/'))
         vm.save()
         runCurrent()
-
-        assertTrue(signedOut)
         assertEquals(baseUrl, store.session.first().serverUrl)
         assertNull(store.cachedToken)
         assertNull(store.session.first().deviceToken)
@@ -233,8 +223,7 @@ class SettingsViewModelTest {
             json("""{"error":{"code":"unauthorized","message":"unknown token"}}""", code = 401),
         )
 
-        var signedOut = false
-        val vm = createVm(onSignedOut = { signedOut = true })
+        val vm = createVm()
         runCurrent()
 
         vm.onUrlChange(newServer.url("/").toString())
@@ -242,8 +231,6 @@ class SettingsViewModelTest {
         runCurrent()
         vm.confirmMigrateToken()
         runCurrent()
-
-        assertTrue(signedOut)
         assertEquals(newServer.url("/").toString(), store.session.first().serverUrl)
         assertNull(store.cachedToken)
         assertNull(store.session.first().deviceToken)
@@ -309,8 +296,7 @@ class SettingsViewModelTest {
         store.setPairing("secret-tok", 1L, "Den TV")
         pairedServer.enqueue(MockResponse().setResponseCode(204))
 
-        var signedOut = false
-        val vm = createVm(onSignedOut = { signedOut = true })
+        val vm = createVm()
         runCurrent()
 
         vm.signOut()
@@ -321,6 +307,6 @@ class SettingsViewModelTest {
         assertEquals("/v1/me", req.path)
         assertEquals("Bearer secret-tok", req.getHeader("Authorization"))
         assertNull(store.cachedToken)
-        assertTrue(signedOut)
+        assertNull(store.session.first().deviceToken)
     }
 }

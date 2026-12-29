@@ -21,9 +21,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -123,10 +126,13 @@ class PairingViewModel(
     private val sessionStore: SessionStore,
     private val serverUrl: String,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onApproved: () -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(PairingState())
     val state: StateFlow<PairingState> = _state.asStateFlow()
+
+    /** One-off "approved and persisted" event; the screen navigates on it. */
+    private val _events = Channel<Unit>(Channel.BUFFERED)
+    val events: Flow<Unit> = _events.receiveAsFlow()
 
     private var pollJob: Job? = null
     private var tickerJob: Job? = null
@@ -226,7 +232,7 @@ class PairingViewModel(
                         delay(pollDelayMs(interval))
                     }
                     is PairPoll.Approved -> {
-                        onApproved()
+                        _events.trySend(Unit)
                         return
                     }
                 }
@@ -298,10 +304,9 @@ class PairingViewModel(
             api: LumenApi,
             store: SessionStore,
             serverUrl: String,
-            onApproved: () -> Unit,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                PairingViewModel(api, store, serverUrl, onApproved = onApproved)
+                PairingViewModel(api, store, serverUrl)
             }
         }
     }

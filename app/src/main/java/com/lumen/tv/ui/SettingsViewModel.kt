@@ -61,7 +61,6 @@ class SettingsViewModel(
     private val apiFor: (String) -> LumenApi? = { raw -> app.apiFor(raw) },
     private val migrationApiFor: (String) -> LumenApi? = { raw -> app.apiForOrigin(raw) },
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onSignedOut: () -> Unit = {},
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsState())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
@@ -120,7 +119,7 @@ class SettingsViewModel(
             if (!hasToken) {
                 applySettings(api.baseUrl.toString())
                 _state.update { it.copy(saving = false) }
-                onSignedOut()
+                // NavGraph routes to pairing when the token is gone.
                 return@launch
             }
 
@@ -176,7 +175,6 @@ class SettingsViewModel(
             ProbeResult.Unauthorized -> {
                 applySettings(serverUrl, clearToken = true)
                 _state.update { it.copy(saving = false, pendingMigrationUrl = pendingMigrationUrl) }
-                onSignedOut()
             }
             is ProbeResult.Rejected ->
                 _state.update {
@@ -215,7 +213,6 @@ class SettingsViewModel(
             revokeBestEffort()
             applySettings(pendingUrl, clearToken = true)
             _state.update { it.copy(saving = false, pendingMigrationUrl = null) }
-            onSignedOut()
         }
     }
 
@@ -246,8 +243,8 @@ class SettingsViewModel(
     fun signOut() {
         viewModelScope.launch {
             revokeBestEffort()
+            // NavGraph observes the cleared token and routes to pairing.
             sessionStore.clearToken()
-            onSignedOut()
         }
     }
 
@@ -265,10 +262,10 @@ class SettingsViewModel(
     }
 
     companion object {
-        fun factory(app: LumenApp, onSignedOut: () -> Unit): ViewModelProvider.Factory =
+        fun factory(app: LumenApp): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
-                    SettingsViewModel(app, onSignedOut = onSignedOut)
+                    SettingsViewModel(app)
                 }
             }
     }

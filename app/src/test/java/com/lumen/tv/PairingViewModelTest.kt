@@ -72,14 +72,13 @@ class PairingViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun vm(onApproved: () -> Unit = {}): PairingViewModel {
+    private fun vm(): PairingViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return PairingViewModel(
             api,
             store,
             server.url("/").toString(),
             io = Dispatchers.Main,
-            onApproved = onApproved,
         )
     }
 
@@ -90,13 +89,13 @@ class PairingViewModelTest {
         server.enqueue(json("""{"status":"pending","interval":1}"""))
         server.enqueue(json("""{"status":"approved","device_id":7,"device_name":"Den","device_token":"tok-1"}"""))
 
-        var navigated = false
-        vm { navigated = true }
+        val viewModel = vm()
         runCurrent()
         advanceTimeBy(5_000)
         runCurrent()
 
-        assertTrue(navigated)
+        // Approved event fires only after the token is persisted.
+        assertEquals(Unit, viewModel.events.first())
         // Persisted before navigating (setPairing suspends to disk).
         assertEquals("tok-1", store.session.first().deviceToken)
         assertEquals(7L, store.session.first().deviceId)
@@ -129,13 +128,12 @@ class PairingViewModelTest {
         server.enqueue(MockResponse().setResponseCode(503))
         server.enqueue(json("""{"status":"approved","device_id":1,"device_name":"D","device_token":"t"}"""))
 
-        var navigated = false
-        vm { navigated = true }
+        val viewModel = vm()
         runCurrent()
         advanceTimeBy(30_000)
         runCurrent()
 
-        assertTrue(navigated)
+        assertEquals(Unit, viewModel.events.first())
         assertEquals("t", store.session.first().deviceToken)
     }
 

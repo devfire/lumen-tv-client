@@ -62,7 +62,6 @@ class SlideshowImageErrorTest {
     private lateinit var server: MockWebServer
     private lateinit var storeScope: CoroutineScope
     private lateinit var store: SessionStore
-    private var unauthorized = false
 
     @Before
     fun setUp() {
@@ -146,7 +145,6 @@ class SlideshowImageErrorTest {
             albumId = albumId,
             startPosition = startPosition,
             io = Dispatchers.Main,
-            onUnauthorized = { unauthorized = true },
             canRender4k = canRender4k,
         )
     }
@@ -386,16 +384,11 @@ class SlideshowImageErrorTest {
     fun image401SignsOutAfterClearingToken() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         store.setPairing("tok", 1, "T")
-        var tokenAtCallback: String? = "unset"
         val api = LumenApi(server.url("/"), directOkHttpClient())
         val viewModel = SlideshowViewModel(
             api,
             store,
             io = Dispatchers.Main,
-            onUnauthorized = {
-                unauthorized = true
-                tokenAtCallback = store.cachedToken
-            },
         )
         server.enqueue(me())
         server.enqueue(slide(0))
@@ -418,8 +411,7 @@ class SlideshowImageErrorTest {
         viewModel.onImageHttpError(401)
         runCurrent()
 
-        assertTrue(unauthorized)
-        assertNull(tokenAtCallback)
+        // Clearing the token is the sign-out; NavGraph routes to pairing on it.
         assertNull(store.cachedToken)
         assertNull(store.session.first().deviceToken)
     }
@@ -774,7 +766,6 @@ class SlideshowImageErrorTest {
         viewModel.onVideoError(httpVideoError(401))
         runCurrent()
 
-        assertTrue(unauthorized)
         assertNull(store.cachedToken)
         assertNull(store.session.first().deviceToken)
     }
@@ -1029,7 +1020,6 @@ class SlideshowImageErrorTest {
                 entries.forEach { tracker.track(it.position) { disposed.add(it.position) } }
             },
             cancelPrefetch = tracker::cancelOutside,
-            onUnauthorized = {},
         )
         server.enqueue(me())
         server.enqueue(

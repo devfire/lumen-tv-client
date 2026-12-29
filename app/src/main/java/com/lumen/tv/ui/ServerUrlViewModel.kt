@@ -19,9 +19,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,11 +53,14 @@ class ServerUrlViewModel(
     private val apiFor: (String) -> LumenApi?,
     private val discoveryFactory: ((Context, (DiscoveredServer) -> Unit) -> LumenDiscovery)? = null,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-    private val onConnected: () -> Unit = {},
 ) : ViewModel() {
     private val context = appContext.applicationContext
     private val _state = MutableStateFlow(ServerUrlState())
     val state: StateFlow<ServerUrlState> = _state.asStateFlow()
+
+    /** One-off "validated and persisted" event; the screen navigates on it. */
+    private val _events = Channel<Unit>(Channel.BUFFERED)
+    val events: Flow<Unit> = _events.receiveAsFlow()
 
     private var discovery: LumenDiscovery? = null
     private var scanJob: Job? = null
@@ -119,7 +125,7 @@ class ServerUrlViewModel(
             // Keep any token: it is only valid on the server that minted it,
             // and a stale one is cleared by the 401 path in the slideshow.
             _state.update { it.copy(connecting = false) }
-            onConnected()
+            _events.trySend(Unit)
         }
     }
 
@@ -227,10 +233,10 @@ class ServerUrlViewModel(
     }
 
     companion object {
-        fun factory(app: LumenApp, onConnected: () -> Unit): ViewModelProvider.Factory = viewModelFactory {
+        fun factory(app: LumenApp): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val apiFor: (String) -> LumenApi? = { raw -> app.apiFor(raw) }
-                ServerUrlViewModel(app, app.sessionStore, apiFor, onConnected = onConnected)
+                ServerUrlViewModel(app, app.sessionStore, apiFor)
             }
         }
     }

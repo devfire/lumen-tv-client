@@ -13,6 +13,7 @@ import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.lumen.tv.LumenApp
@@ -64,6 +65,19 @@ internal fun NavController.navigateSingleTop(route: String) {
     navigate(route) { launchSingleTop = true }
 }
 
+/**
+ * True when [route] is an authenticated destination that cannot render without
+ * a token: losing the token there must route to pairing instead of leaving a
+ * blank screen. Setup/pairing routes render without a token, so they stay.
+ */
+internal fun shouldRouteToPairingOnTokenLoss(route: String?): Boolean =
+    route != null && (
+        route == Routes.ALBUMS ||
+            route == Routes.SETTINGS ||
+            route.startsWith(Routes.PHOTOS) ||
+            route.startsWith(Routes.SLIDESHOW)
+        )
+
 /** Navigate from pairing to server setup without duplicating [Routes.SERVER] on the stack. */
 internal fun NavController.navigateToChangeServer() {
     if (!popBackStack(Routes.SERVER, inclusive = false)) {
@@ -95,16 +109,36 @@ fun NavGraph(app: LumenApp) {
     }
     if (!tokenReady) return
     val start = remember { initialRouteFor(loaded) }
+    // One auth-boundary route for every screen: any ViewModel that clears the
+    // token (401, sign-out, migration) lands here, with the current
+    // NavController — never a callback captured by a ViewModel that outlives
+    // an activity recreation.
+    val currentEntry by nav.currentBackStackEntryAsState()
+    var hadToken by remember { mutableStateOf(loaded.deviceToken != null) }
+    LaunchedEffect(loaded.deviceToken) {
+        val tokenNow = loaded.deviceToken
+        if (tokenNow == null && hadToken) {
+            hadToken = false
+            if (shouldRouteToPairingOnTokenLoss(currentEntry?.destination?.route)) {
+                nav.navigateClearingBackStack(Routes.PAIRING)
+            }
+        } else {
+            hadToken = tokenNow != null
+        }
+    }
     NavHost(navController = nav, startDestination = start) {
         composable(Routes.SERVER) {
             val vm: ServerUrlViewModel = viewModel(
-                factory = ServerUrlViewModel.factory(app) {
+                factory = ServerUrlViewModel.factory(app),
+            )
+            LaunchedEffect(vm) {
+                vm.events.collect {
                     nav.navigate(Routes.PAIRING) {
                         popUpTo(Routes.PAIRING) { inclusive = true }
                         launchSingleTop = true
                     }
-                },
-            )
+                }
+            }
             ServerUrlScreen(vm = vm)
         }
         composable(Routes.PAIRING) {
@@ -113,10 +147,11 @@ fun NavGraph(app: LumenApp) {
             if (api != null) {
                 val vm: PairingViewModel = viewModel(
                     key = sessionNow?.serverUrl,
-                    factory = PairingViewModel.factory(api, app.sessionStore, sessionNow?.serverUrl ?: "") {
-                        nav.navigateClearingBackStack(Routes.ALBUMS)
-                    },
+                    factory = PairingViewModel.factory(api, app.sessionStore, sessionNow?.serverUrl ?: ""),
                 )
+                LaunchedEffect(vm) {
+                    vm.events.collect { nav.navigateClearingBackStack(Routes.ALBUMS) }
+                }
                 PairingScreen(
                     vm = vm,
                     onChangeServer = { nav.navigateToChangeServer() },
@@ -136,12 +171,13 @@ fun NavGraph(app: LumenApp) {
                     factory = AlbumPickerViewModel.factory(
                         api = api,
                         store = app.sessionStore,
-                        onUnauthorized = {
-                            nav.navigateClearingBackStack(Routes.PAIRING)
-                        },
-                        onPicked = { albumId, title -> nav.navigateSingleTop(Routes.photoGrid(albumId, title)) },
                     ),
                 )
+                LaunchedEffect(vm) {
+                    vm.events.collect { pick ->
+                        nav.navigateSingleTop(Routes.photoGrid(pick.albumId, pick.title))
+                    }
+                }
                 AlbumPickerScreen(
                     vm = vm,
                     api = api,
@@ -168,9 +204,6 @@ fun NavGraph(app: LumenApp) {
                         api = api,
                         store = app.sessionStore,
                         albumId = albumId,
-                        onUnauthorized = {
-                            nav.navigateClearingBackStack(Routes.PAIRING)
-                        },
                     ),
                 )
                 PhotoGridScreen(
@@ -200,9 +233,6 @@ fun NavGraph(app: LumenApp) {
                     store = app.sessionStore,
                     albumId = albumId,
                     startPosition = start,
-                    onUnauthorized = {
-                        nav.navigateClearingBackStack(Routes.PAIRING)
-                    },
                     onOpenSettings = { nav.navigateSingleTop(Routes.SETTINGS) },
                     // Back returns to the grid the photo was picked from.
                     onBack = { nav.popBackStack() },
@@ -212,9 +242,6 @@ fun NavGraph(app: LumenApp) {
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 app = app,
-                onSignedOut = {
-                    nav.navigateClearingBackStack(Routes.PAIRING)
-                },
                 onBack = { nav.popBackStack() },
             )
         }

@@ -159,7 +159,6 @@ fun SlideshowScreen(
     albumId: Long? = null,
     /** Picked from the photo grid: the slideshow opens on this position (0-based). */
     startPosition: Long,
-    onUnauthorized: () -> Unit,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit = {},
 ) {
@@ -177,13 +176,14 @@ fun SlideshowScreen(
     }
 
     val prefetchTracker = remember { PrefetchTracker() }
+    val appContext = context.applicationContext
     val prefetch: (List<PeekEntry>) -> Unit = remember(api, screenW, screenH) {
         { entries ->
             entries.forEach { entry ->
                 api.resolve(entry.item.image_url)?.let { url ->
                     val disposable = imageLoader.enqueue(
                         ImageRequests.request(
-                            context,
+                            appContext,
                             url,
                             screenW,
                             screenH,
@@ -203,7 +203,6 @@ fun SlideshowScreen(
             startPosition,
             prefetch,
             prefetchTracker::cancelOutside,
-            onUnauthorized,
             canRender4k = supports4k(screenW),
         ),
     )
