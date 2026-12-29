@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -40,20 +41,32 @@ import coil3.compose.AsyncImage
 import com.lumen.tv.data.Album
 import com.lumen.tv.data.LumenApi
 
+/** Grid key of the "All photos" card; album ids are never negative. */
+private const val ALL_PHOTOS_KEY = -1L
+
 /** Album picker: D-pad grid, "All photos" first, then one card per album. */
 @Composable
 fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long?, onOpenSettings: () -> Unit = {}) {
     val state by vm.state.collectAsState()
-    val firstFocus = remember { FocusRequester() }
+    val retryFocus = remember { FocusRequester() }
+    val grid = rememberLazyGridState()
+    val gridFocus = rememberGridFocus(initialKey = lastAlbumId ?: ALL_PHOTOS_KEY)
+    val sortedAlbums = remember(state.albums, state.sort) { sortAlbums(state.albums, state.sort) }
 
     LifecycleResumeEffect(vm) {
         vm.refresh()
         onPauseOrDispose {}
     }
     LaunchedEffect(state.loading) {
-        if (!state.loading) {
+        if (state.loading) return@LaunchedEffect
+        if (state.error == null) {
+            // "All photos" comes before the albums.
+            gridFocus.restore(grid, sortedAlbums.size + 1) {
+                if (it == 0) ALL_PHOTOS_KEY else sortedAlbums[it - 1].id
+            }
+        } else {
             try {
-                firstFocus.requestFocus()
+                retryFocus.requestFocus()
             } catch (_: IllegalStateException) {
             }
         }
@@ -86,26 +99,26 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
             state.error != null -> {
                 Text(state.error!!, color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = vm::refresh, modifier = Modifier.focusRequester(firstFocus)) { Text("Retry") }
+                Button(onClick = vm::refresh, modifier = Modifier.focusRequester(retryFocus)) { Text("Retry") }
             }
             state.loading -> Text(if (state.reconnecting) "Reconnecting…" else "Loading albums…")
             else -> {
                 if (state.reconnecting) Text("Reconnecting…")
-                val sortedAlbums = remember(state.albums, state.sort) { sortAlbums(state.albums, state.sort) }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
+                    state = grid,
                     contentPadding = PaddingValues(vertical = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    item {
+                    item(key = ALL_PHOTOS_KEY) {
                         AlbumCard(
                             title = "All photos",
                             subtitle = "Whole library",
                             coverUrl = null,
                             selected = lastAlbumId == null,
-                            modifier = Modifier.focusRequester(firstFocus),
+                            modifier = gridFocus.cell(ALL_PHOTOS_KEY),
                             onClick = { vm.pick(null, "All photos") },
                         )
                     }
@@ -115,6 +128,7 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                             subtitle = "${album.item_count} photos",
                             coverUrl = album.cover_image_url?.let { api.resolve(it) },
                             selected = lastAlbumId == album.id,
+                            modifier = gridFocus.cell(album.id),
                             onClick = { vm.pick(album.id, album.displayTitle) },
                         )
                     }

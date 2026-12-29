@@ -13,9 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -65,14 +66,20 @@ fun PhotoGridScreen(
     onOpenSettings: () -> Unit = {},
 ) {
     val state by vm.state.collectAsState()
-    val firstFocus = remember { FocusRequester() }
+    val buttonFocus = remember { FocusRequester() }
     val grid = rememberLazyGridState()
+    val gridFocus = rememberGridFocus(initialKey = 0)
+    val showsGrid = state.entries.isNotEmpty()
 
     LaunchedEffect(Unit) { vm.start() }
-    LaunchedEffect(state.loading) {
-        if (!state.loading) {
+    // Also keyed on the error: a fast Retry can clear it without `loading` ever being seen.
+    LaunchedEffect(state.loading, showsGrid, state.error == null) {
+        if (state.loading) return@LaunchedEffect
+        if (showsGrid) {
+            gridFocus.restore(grid, state.entries.size) { state.entries[it].position }
+        } else {
             try {
-                firstFocus.requestFocus()
+                buttonFocus.requestFocus()
             } catch (_: IllegalStateException) {
             }
         }
@@ -109,19 +116,15 @@ fun PhotoGridScreen(
         }
         Spacer(Modifier.height(8.dp))
         when {
-            state.error != null -> {
-                Text(state.error!!, color = MaterialTheme.colorScheme.error)
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = vm::retry, modifier = Modifier.focusRequester(firstFocus)) { Text("Retry") }
-            }
-            state.loading && state.entries.isEmpty() -> Text("Loading photos…")
-            state.reconnecting && state.entries.isEmpty() -> Text("Reconnecting…")
-            state.entries.isEmpty() -> {
-                Text("No photos here yet — sync in admin UI")
-                Spacer(Modifier.height(8.dp))
-                Button(onClick = onBack, modifier = Modifier.focusRequester(firstFocus)) { Text("Back to albums") }
-            }
-            else -> {
+            showsGrid -> {
+                // A later page failing keeps the photos already loaded.
+                state.error?.let { error ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, color = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(12.dp))
+                        Button(onClick = vm::retry) { Text("Retry") }
+                    }
+                }
                 if (state.reconnecting) Text("Reconnecting…")
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
@@ -131,16 +134,28 @@ fun PhotoGridScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    itemsIndexed(state.entries, key = { _, entry -> entry.position }) { index, entry ->
+                    items(state.entries, key = { it.position }) { entry ->
                         PhotoCell(
                             url = api.resolve(entry.item.image_url),
                             position = entry.position,
                             showVideoBadge = showsVideoBadge(entry.item),
-                            modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            modifier = gridFocus.cell(entry.position),
                             onClick = { onPick(entry.position) },
                         )
                     }
                 }
+            }
+            state.error != null -> {
+                Text(state.error!!, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = vm::retry, modifier = Modifier.focusRequester(buttonFocus)) { Text("Retry") }
+            }
+            state.loading -> Text("Loading photos…")
+            state.reconnecting -> Text("Reconnecting…")
+            else -> {
+                Text("No photos here yet — sync in admin UI")
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = onBack, modifier = Modifier.focusRequester(buttonFocus)) { Text("Back to albums") }
             }
         }
     }
