@@ -141,6 +141,8 @@ class SlideshowViewModel(
     private val prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onUnauthorized: () -> Unit = {},
+    /** False on render surfaces no wider than 1080p: a stored 4k bucket is capped, never requested. */
+    private val canRender4k: Boolean = true,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SlideshowUiState())
     val state: StateFlow<SlideshowUiState> = _state.asStateFlow()
@@ -174,6 +176,10 @@ class SlideshowViewModel(
     private var windowTotal: Long? = null
     private var windowBucket: String? = null
 
+    /** A 4k bucket on a surface that renders at 1080p could only be downsampled; ask for 1080p instead. */
+    private fun capBucket(bucket: String): String =
+        if (!canRender4k && bucket == "4k") "1080p" else bucket
+
     fun start() {
         if (started) return
         started = true
@@ -181,7 +187,7 @@ class SlideshowViewModel(
             val session = withContext(io) { sessionStore.session.first() }
             currentIntervalSecs = session.intervalSecs.coerceIn(5, 120)
             _state.update {
-                it.copy(sizeBucket = session.sizeBucket, playing = true)
+                it.copy(sizeBucket = capBucket(session.sizeBucket), playing = true)
             }
             observeSettings()
             enter(session.position)
@@ -394,16 +400,17 @@ class SlideshowViewModel(
                 .map { it.sizeBucket to it.intervalSecs.coerceIn(5, 120) }
                 .distinctUntilChanged()
                 .collect { (bucket, interval) ->
-                    val sizeChanged = bucket != storedBucket && bucket != _state.value.sizeBucket
-                    storedBucket = bucket
+                    val effective = capBucket(bucket)
+                    val sizeChanged = effective != storedBucket && effective != _state.value.sizeBucket
+                    storedBucket = effective
                     val intervalChanged = interval != currentIntervalSecs
                     currentIntervalSecs = interval
                     if (sizeChanged) {
                         imageRetried = false
                         clearWindow() // Window image URLs are built at the old bucket.
-                        _state.update { it.copy(sizeBucket = bucket) }
+                        _state.update { it.copy(sizeBucket = effective) }
                         if (_state.value.slide != null && !isCurrentSlideVideo()) {
-                            refetchCurrentAt(bucket)
+                            refetchCurrentAt(effective)
                         }
                     } else if (intervalChanged && advanceJob?.isActive == true && !isCurrentSlideVideo()) {
                         scheduleAdvance()
@@ -794,9 +801,18 @@ class SlideshowViewModel(
             startPosition: Long? = null,
             prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
             onUnauthorized: () -> Unit,
+            canRender4k: Boolean = true,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                SlideshowViewModel(api, store, albumId, startPosition, prefetch, onUnauthorized = onUnauthorized)
+                SlideshowViewModel(
+                    api,
+                    store,
+                    albumId,
+                    startPosition,
+                    prefetch,
+                    onUnauthorized = onUnauthorized,
+                    canRender4k = canRender4k,
+                )
             }
         }
     }

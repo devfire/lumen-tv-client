@@ -23,10 +23,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -140,10 +139,9 @@ fun SlideshowScreen(
     val rootFocus = remember { FocusRequester() }
     val emptyButtonFocus = remember { FocusRequester() }
     val centerKeyTracker = remember { CenterKeyTracker() }
-    val config = LocalConfiguration.current
-    val density = LocalDensity.current
-    val screenW = with(density) { config.screenWidthDp.dp.roundToPx() }
-    val screenH = with(density) { config.screenHeightDp.dp.roundToPx() }
+    val containerSize = LocalWindowInfo.current.containerSize
+    val screenW = containerSize.width
+    val screenH = containerSize.height
     val imageLoader = remember(context) { SingletonImageLoader.get(context) }
     val videoDataSourceFactory = remember(context) {
         (context.applicationContext as LumenApp).videoDataSourceFactory
@@ -165,7 +163,15 @@ fun SlideshowScreen(
     }
     val vm: SlideshowViewModel = viewModel(
         key = api.baseUrl.toString() + "#" + (albumId?.toString() ?: "all"),
-        factory = SlideshowViewModel.factory(api, store, albumId, startPosition, prefetch, onUnauthorized),
+        factory = SlideshowViewModel.factory(
+            api,
+            store,
+            albumId,
+            startPosition,
+            prefetch,
+            onUnauthorized,
+            canRender4k = supports4k(screenW),
+        ),
     )
     val state by vm.state.collectAsStateWithLifecycle()
 

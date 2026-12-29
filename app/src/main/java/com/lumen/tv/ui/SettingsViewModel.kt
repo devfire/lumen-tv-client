@@ -1,8 +1,6 @@
 package com.lumen.tv.ui
 
 import android.content.Context
-import android.hardware.display.DisplayManager
-import android.view.Display
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -25,14 +23,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 4k is offered only when the panel reports a ≥3840-wide physical mode. */
-fun supports4k(physicalWidthPx: Int): Boolean = physicalWidthPx >= 3840
+/**
+ * 4k is offered only when the render surface is wider than 1080p. The panel's
+ * physical mode is not the render resolution: most Android TVs (Shield
+ * included) render the UI at 1920×1080 on a 4K panel, so a 4k download would
+ * be downsampled by Coil back to 1080p with no visible gain.
+ */
+fun supports4k(renderWidthPx: Int): Boolean = renderWidthPx > 1920
 
-fun physicalWidthPx(context: Context): Int {
-    val manager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-    val display = manager?.getDisplay(Display.DEFAULT_DISPLAY)
-    return display?.mode?.physicalWidth ?: 0
-}
+/** Width of the window the slideshow actually renders to (the UI surface). */
+fun renderWidthPx(context: Context): Int = context.resources.displayMetrics.widthPixels
 
 data class SettingsState(
     val serverUrl: String = "",
@@ -71,12 +71,15 @@ class SettingsViewModel(
     init {
         viewModelScope.launch {
             val s = withContext(io) { sessionStore.session.first() }
+            val canOffer4k = supports4k(renderWidthPx(app))
             _state.update {
                 it.copy(
                     serverUrl = s.serverUrl,
                     intervalSecs = s.intervalSecs,
-                    sizeBucket = s.sizeBucket,
-                    canOffer4k = supports4k(physicalWidthPx(app)),
+                    // A 4k bucket persisted while the surface could render it
+                    // must not come back on a 1080p surface.
+                    sizeBucket = if (!canOffer4k && s.sizeBucket == "4k") "1080p" else s.sizeBucket,
+                    canOffer4k = canOffer4k,
                 )
             }
         }

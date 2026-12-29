@@ -132,7 +132,11 @@ class SlideshowImageErrorTest {
             .setBody("""{"total":$total,"items":[$items]}""")
     }
 
-    private fun vm(albumId: Long? = null, startPosition: Long? = null): SlideshowViewModel {
+    private fun vm(
+        albumId: Long? = null,
+        startPosition: Long? = null,
+        canRender4k: Boolean = true,
+    ): SlideshowViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return SlideshowViewModel(
             api,
@@ -141,10 +145,14 @@ class SlideshowImageErrorTest {
             startPosition = startPosition,
             io = Dispatchers.Main,
             onUnauthorized = { unauthorized = true },
+            canRender4k = canRender4k,
         )
     }
 
-    private suspend fun kotlinx.coroutines.test.TestScope.startAt(pos: Long): SlideshowViewModel {
+    private suspend fun kotlinx.coroutines.test.TestScope.startAt(
+        pos: Long,
+        canRender4k: Boolean = true,
+    ): SlideshowViewModel {
         server.enqueue(me())
         server.enqueue(slide(pos))
         // onImageRendered fires a peek; with io = Main an unanswered peek
@@ -172,6 +180,20 @@ class SlideshowImageErrorTest {
         runCurrent()
         repeat(server.requestCount) { server.takeRequest() }
         return viewModel
+    }
+
+    @Test
+    fun stored4kIsCappedTo1080pOn1080pSurface() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setSizeBucket("4k")
+        // No onImageRendered: no window fill and no advance timer, so the
+        // post-body idle drain issues no request.
+        server.enqueue(me())
+        server.enqueue(slide(0))
+        val viewModel = vm(canRender4k = false)
+        viewModel.start()
+        runCurrent()
+        assertEquals("1080p", viewModel.state.value.sizeBucket)
     }
 
     @Test
