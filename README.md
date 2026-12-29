@@ -2,6 +2,14 @@
 
 Android TV app (`com.lumen.tv`, Kotlin/Jetpack Compose) for [lumen-tv](https://github.com/devfire/lumen-tv) — the server it pairs with. On first launch it discovers the server by mDNS (or enter its address manually, e.g. `192.168.1.50:8080`; `http://` is assumed, and sub-paths are not supported), then pairs via QR code.
 
+## Connection security
+
+The server is usually on your LAN, so plain HTTP works — but over HTTP the pairing code, bearer token and photos can be read by anyone else on the network, and the app says so ("unencrypted") in setup and settings. Prefer HTTPS when your server offers it:
+
+- Discovered servers (mDNS advertises no scheme) are probed over HTTPS first and only fall back to HTTP when HTTPS does not answer; the chosen scheme is shown in the server list.
+- A manually entered address is contacted as typed; a bare address (`192.168.1.50:8080`) is assumed to be HTTP. Prefix it with `https://` to use TLS.
+- Release builds trust system certificates and user-installed CAs, so a self-hosted local CA installed on the TV works for HTTPS. Allowing user CAs is deliberate for LAN/self-hosted setups — only install CAs you trust.
+
 ## Deploy to NVIDIA Shield
 
 Prerequisites: Android SDK/`adb`; on the Shield enable Settings, Device Preferences, Developer options, Network debugging; Shield and build machine on the same LAN.

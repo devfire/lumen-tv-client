@@ -271,6 +271,23 @@ class ApiLogicTest {
     }
 
     @Test
+    fun httpsFirstProbingAndCleartextDetection() {
+        assertEquals(
+            listOf("https://192.168.1.5:8080", "http://192.168.1.5:8080"),
+            com.lumen.tv.ui.ServerValidation.probeUrls("http://192.168.1.5:8080"),
+        )
+        // Already-TLS candidates are never downgraded.
+        assertEquals(
+            listOf("https://192.168.1.5:8080"),
+            com.lumen.tv.ui.ServerValidation.probeUrls("https://192.168.1.5:8080"),
+        )
+        assertTrue(LumenApi.isCleartextUrl("http://192.168.1.5:8080"))
+        assertTrue(LumenApi.isCleartextUrl("192.168.1.5:8080"))
+        assertFalse(LumenApi.isCleartextUrl("https://192.168.1.5:8080"))
+        assertFalse(LumenApi.isCleartextUrl(""))
+    }
+
+    @Test
     fun serviceTypeMatchingNormalizesDots() {
         assertTrue(matchesLumenServiceType("_lumen._tcp."))
         assertTrue(matchesLumenServiceType("_lumen._tcp"))

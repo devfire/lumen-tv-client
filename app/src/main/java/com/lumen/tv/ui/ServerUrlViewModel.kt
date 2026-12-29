@@ -140,10 +140,16 @@ class ServerUrlViewModel(
     private fun onDiscovered(found: DiscoveredServer) {
         val url = found.url
         // Already listed (e.g. re-announced after a rescan): poll/rescan re-checks it.
-        if (_state.value.servers.any { it.url == url }) return
+        // Match scheme variants too: discovery always announces HTTP, but the
+        // listed candidate may be the HTTPS URL the probe settled on.
+        if (_state.value.servers.any { sameServer(it.url, url) }) return
         if (!seen.add(url)) return
         checkCandidate(url)
     }
+
+    /** Same host:port, ignoring scheme (discovery announces HTTP; probes may upgrade to HTTPS). */
+    private fun sameServer(a: String, b: String): Boolean =
+        a == b || a.substringAfter("://") == b.substringAfter("://")
 
     private fun checkCandidate(url: String) {
         _state.update { s ->
@@ -154,12 +160,26 @@ class ServerUrlViewModel(
             }
         }
         viewModelScope.launch {
-            val ready = withContext(io) {
-                val api = apiFor(url) ?: return@withContext null
-                validate(api)
-            }
-            markChecked(url, ready)
+            val (chosen, ready) = withContext(io) { probeCandidate(url) }
+            markChecked(url, chosen, ready)
         }
+    }
+
+    /**
+     * Validate a discovered candidate, trying HTTPS before plaintext HTTP
+     * (mDNS advertises no scheme). A TLS failure (e.g. an HTTP-only server
+     * answering a ClientHello) falls through to HTTP; the listed URL is then
+     * the HTTP one, so the UI can warn that the connection is unencrypted.
+     * Returns the URL that answered (or [url]) and its readiness (null when
+     * no probe answered).
+     */
+    private suspend fun probeCandidate(url: String): Pair<String, Boolean?> {
+        for (probe in ServerValidation.probeUrls(url)) {
+            val api = apiFor(probe) ?: continue
+            val ready = validate(api) ?: continue
+            return probe to ready
+        }
+        return url to null
     }
 
     /** Re-validate listed-but-not-ready servers that are not already being checked. */
@@ -167,16 +187,19 @@ class ServerUrlViewModel(
         _state.value.servers.filter { !it.ready && !it.checking }.map { it.url }.forEach(::checkCandidate)
     }
 
-    private fun markChecked(url: String, ready: Boolean?) {
+    private fun markChecked(url: String, chosen: String, ready: Boolean?) {
         _state.update { s ->
             if (ready == null) {
                 // Unreachable: drop the candidate, allow rediscovery.
                 s.copy(servers = s.servers.filterNot { it.url == url })
             } else {
+                // Relabel to the URL that actually answered (https when the
+                // probe won); distinctBy drops a duplicate if that URL is
+                // already listed.
                 s.copy(
                     servers = s.servers.map {
-                        if (it.url == url) it.copy(ready = ready, checking = false) else it
-                    },
+                        if (it.url == url) it.copy(url = chosen, ready = ready, checking = false) else it
+                    }.distinctBy { it.url },
                 )
             }
         }
@@ -222,4 +245,16 @@ object ServerValidation {
     fun candidateUrl(host: String, port: Int): String = LumenApi.candidateUrl(host, port)
 
     fun acceptsHealth(code: Int, body: String): Boolean = LumenApi.isHealthyResponse(code, body)
+
+    /**
+     * URLs to try, in order, for a discovered [url]: HTTPS first, then the
+     * plaintext URL as discovered. An HTTPS URL is probed only as itself, so
+     * a server already proven to speak TLS is never downgraded to HTTP.
+     */
+    fun probeUrls(url: String): List<String> =
+        if (url.startsWith("http://", ignoreCase = true)) {
+            listOf("https://" + url.substringAfter("://"), url)
+        } else {
+            listOf(url)
+        }
 }

@@ -21,6 +21,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.lumen.tv.BuildConfig
 import com.lumen.tv.LumenApp
+import com.lumen.tv.data.LumenApi
 @Composable
 fun SettingsScreen(app: LumenApp, onSignedOut: () -> Unit, onBack: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
@@ -54,6 +55,13 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
             onValueChange = vm::onUrlChange,
             modifier = Modifier.fillMaxWidth().focusRequester(focus),
         )
+
+        if (LumenApi.isCleartextUrl(state.serverUrl)) {
+            Text(
+                "Unencrypted (HTTP) connection — the token and photos can be read by others on this network. Use https:// if your server supports it.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Advance every ${state.intervalSecs}s")

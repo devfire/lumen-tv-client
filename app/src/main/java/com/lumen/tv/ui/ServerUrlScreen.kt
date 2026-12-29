@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.lumen.tv.data.LumenApi
 
 /** Discovery-first setup; manual URL is the guaranteed fallback. */
 @Composable
@@ -68,7 +69,14 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
                     enabled = server.ready && !state.connecting,
                     modifier = modifier,
                 ) {
-                    Text(if (server.ready) server.url else "${server.url} (not ready)")
+                    val label = when {
+                        !server.ready && LumenApi.isCleartextUrl(server.url) ->
+                            "${server.url} (not ready, unencrypted)"
+                        !server.ready -> "${server.url} (not ready)"
+                        LumenApi.isCleartextUrl(server.url) -> "${server.url} (unencrypted)"
+                        else -> server.url
+                    }
+                    Text(label)
                 }
             }
         }
@@ -86,6 +94,13 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
             },
             modifier = Modifier.fillMaxWidth(),
         )
+
+        if (LumenApi.isCleartextUrl(state.manualUrl)) {
+            Text(
+                "Unencrypted (HTTP) connection — the pairing code, token and photos can be read by others on this network. Use https:// if your server supports it.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
 
         Button(
             onClick = { vm.connect(state.manualUrl) },

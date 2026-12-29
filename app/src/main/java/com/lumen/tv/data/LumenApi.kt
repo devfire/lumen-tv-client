@@ -254,6 +254,21 @@ class LumenApi(
         /** [url] reduced to scheme, host and port; null when it is not an HTTP(S) URL. */
         fun originOf(url: String): HttpUrl? = url.toHttpUrlOrNull()?.toOrigin()
 
+        /**
+         * True when [raw] is contacted over cleartext HTTP: explicit `http://`,
+         * or a bare address with no scheme (which [parseAddress] assumes is HTTP).
+         * Blank is false (nothing to warn about yet).
+         */
+        fun isCleartextUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return false
+            return if ("://" in trimmed) {
+                trimmed.startsWith("http://", ignoreCase = true)
+            } else {
+                true
+            }
+        }
+
         /** OkHttp only parses `http` and `https`, and never yields an empty host. */
         private fun parseAddress(raw: String): HttpUrl? {
             val trimmed = raw.trim()

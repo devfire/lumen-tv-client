@@ -100,6 +100,8 @@ class ServerUrlViewModelTest {
     @Test
     fun badHealthzDropsCandidate() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // Both probes (https, then http) fail healthz.
+        server.enqueue(json("""{"status":"nope"}""", code = 500))
         server.enqueue(json("""{"status":"nope"}""", code = 500))
 
         val viewModel = vm()
@@ -113,6 +115,9 @@ class ServerUrlViewModelTest {
     @Test
     fun scanTimeoutReportsEmpty() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        // Discovery check fails both probes fast instead of timing out.
+        server.enqueue(json("""{"status":"nope"}""", code = 500))
+        server.enqueue(json("""{"status":"nope"}""", code = 500))
         val viewModel = vm()
         runCurrent()
         assertEquals(false, viewModel.state.value.scanned)
@@ -175,13 +180,16 @@ class ServerUrlViewModelTest {
         runCurrent()
 
         assertEquals(1, viewModel.state.value.servers.size)
-        assertEquals("http://192.168.1.50:8080", viewModel.state.value.servers.single().url)
+        // The HTTPS probe wins (the injected apiFor answers for any URL), so
+        // the listed candidate is the https one.
+        assertEquals("https://192.168.1.50:8080", viewModel.state.value.servers.single().url)
     }
 
     @Test
     fun unreachableCandidateCanBeRediscovered() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        // First check fails healthz -> unreachable (ready == null).
+        // First check fails healthz on both probes (https, then http) -> unreachable.
+        server.enqueue(json("""{"status":"nope"}""", code = 500))
         server.enqueue(json("""{"status":"nope"}""", code = 500))
 
         var emit: ((DiscoveredServer) -> Unit)? = null
