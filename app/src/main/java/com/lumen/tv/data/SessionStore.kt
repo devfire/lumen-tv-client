@@ -213,6 +213,39 @@ class SessionStore(
         store.edit { it[Keys.SizeBucket] = bucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE }
     }
 
+    /**
+     * Persist server URL, interval and size bucket (and optionally clear the
+     * token) in one edit: three separate edits could leave a partial save
+     * behind if the process died between them.
+     */
+    suspend fun saveSettings(
+        serverUrl: String,
+        intervalSecs: Int,
+        sizeBucket: String,
+        clearToken: Boolean = false,
+    ) {
+        store.edit {
+            it[Keys.ServerUrl] = serverUrl
+            it[Keys.IntervalSecs] = intervalSecs.coerceIn(5, 120)
+            it[Keys.SizeBucket] = sizeBucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE
+            if (clearToken) {
+                it.remove(Keys.EncryptedDeviceToken)
+                it.remove(Keys.LegacyDeviceToken)
+                it.remove(Keys.DeviceId)
+                it.remove(Keys.DeviceName)
+            }
+        }
+        cachedServerOrigin = LumenApi.normalizeBaseUrl(serverUrl)
+        if (clearToken) {
+            cachedToken = null
+            synchronized(tokenLock) {
+                lastCiphertext = null
+                lastDecryption = null
+            }
+            clearImageCache()
+        }
+    }
+
     /** Clear persisted credentials and purge cached private photos from memory and disk. */
     suspend fun clearToken() {
         store.edit {

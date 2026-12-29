@@ -271,4 +271,32 @@ class SettingsViewModelTest {
         assertEquals("720p", session.sizeBucket)
         assertFalse(vm.state.value.saving)
     }
+
+    @Test
+    fun doneWarnsAndSavesNothingWhenServerUrlWasEdited() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val baseUrl = pairedServer.url("/").toString()
+        store.setServerUrl(baseUrl)
+        store.setPairing("secret-tok", 1L, "Den TV")
+
+        val vm = createVm()
+        runCurrent()
+
+        vm.onUrlChange(newServer.url("/").toString())
+        vm.stepInterval(15)
+
+        var saved = false
+        vm.savePrefsOnly { saved = true }
+        runCurrent()
+
+        assertFalse(saved)
+        assertFalse(vm.state.value.saving)
+        assertEquals(
+            "Server address changed — press Save to apply it before Done",
+            vm.state.value.error,
+        )
+        val session = store.session.first()
+        assertEquals(baseUrl, session.serverUrl)
+        assertEquals(5, session.intervalSecs)
+    }
 }

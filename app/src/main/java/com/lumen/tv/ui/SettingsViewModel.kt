@@ -120,9 +120,7 @@ class SettingsViewModel(
             }
 
             if (!hasToken) {
-                sessionStore.setServerUrl(api.baseUrl.toString())
-                sessionStore.setIntervalSecs(_state.value.intervalSecs)
-                sessionStore.setSizeBucket(_state.value.sizeBucket)
+                applySettings(api.baseUrl.toString())
                 _state.update { it.copy(saving = false) }
                 onSignedOut()
                 return@launch
@@ -134,30 +132,62 @@ class SettingsViewModel(
                 return@launch
             }
 
-            val result = withContext(io) {
-                when (val me = api.me()) {
-                    is ApiResult.Ok -> null
-                    is ApiResult.Http ->
-                        if (me.code is ApiErrorCode.Unauthorized) "UNAUTHORIZED"
-                        else "Server rejected the request"
-                    else -> "Server rejected the request"
-                }
+            val result = withContext(io) { probe(api) }
+            finishSave(result, api.baseUrl.toString(), clearPendingMigration = false)
+        }
+    }
+
+    /** Outcome of probing `/v1/me`: success, revoked token, refusal, or no connection. */
+    private sealed interface ProbeResult {
+        data object Ok : ProbeResult
+        data object Unauthorized : ProbeResult
+        data class Rejected(val message: String) : ProbeResult
+        data object Unreachable : ProbeResult
+    }
+
+    private suspend fun probe(api: LumenApi): ProbeResult = when (val me = api.me()) {
+        is ApiResult.Ok -> ProbeResult.Ok
+        is ApiResult.Http ->
+            if (me.code is ApiErrorCode.Unauthorized) ProbeResult.Unauthorized
+            else ProbeResult.Rejected("Server rejected the request")
+        is ApiResult.Network -> ProbeResult.Unreachable
+        ApiResult.Malformed -> ProbeResult.Rejected("Server rejected the request")
+    }
+
+    /** Persist the edited settings (and optionally clear the token) in one store edit. */
+    private suspend fun applySettings(serverUrl: String, clearToken: Boolean = false) {
+        sessionStore.saveSettings(
+            serverUrl = serverUrl,
+            intervalSecs = _state.value.intervalSecs,
+            sizeBucket = _state.value.sizeBucket,
+            clearToken = clearToken,
+        )
+    }
+
+    private suspend fun finishSave(
+        result: ProbeResult,
+        serverUrl: String,
+        clearPendingMigration: Boolean,
+    ) {
+        val pendingMigrationUrl = if (clearPendingMigration) null else _state.value.pendingMigrationUrl
+        when (result) {
+            ProbeResult.Ok -> {
+                applySettings(serverUrl)
+                _state.update { it.copy(saving = false, pendingMigrationUrl = pendingMigrationUrl) }
             }
-            when (result) {
-                null -> {
-                    sessionStore.setServerUrl(api.baseUrl.toString())
-                    sessionStore.setIntervalSecs(_state.value.intervalSecs)
-                    sessionStore.setSizeBucket(_state.value.sizeBucket)
-                    _state.update { it.copy(saving = false) }
-                }
-                "UNAUTHORIZED" -> {
-                    sessionStore.setServerUrl(api.baseUrl.toString())
-                    sessionStore.clearToken()
-                    _state.update { it.copy(saving = false) }
-                    onSignedOut()
-                }
-                else -> _state.update { it.copy(saving = false, error = result) }
+            ProbeResult.Unauthorized -> {
+                applySettings(serverUrl, clearToken = true)
+                _state.update { it.copy(saving = false, pendingMigrationUrl = pendingMigrationUrl) }
+                onSignedOut()
             }
+            is ProbeResult.Rejected ->
+                _state.update {
+                    it.copy(saving = false, pendingMigrationUrl = pendingMigrationUrl, error = result.message)
+                }
+            ProbeResult.Unreachable ->
+                _state.update {
+                    it.copy(saving = false, pendingMigrationUrl = pendingMigrationUrl, error = "Server not reachable")
+                }
         }
     }
 
@@ -174,32 +204,8 @@ class SettingsViewModel(
         }
         viewModelScope.launch {
             _state.update { it.copy(saving = true, error = null) }
-            val result = withContext(io) {
-                when (val me = api.me()) {
-                    is ApiResult.Ok -> null
-                    is ApiResult.Http ->
-                        if (me.code is ApiErrorCode.Unauthorized) "UNAUTHORIZED"
-                        else "Server rejected the request"
-                    else -> "Server rejected the request"
-                }
-            }
-            when (result) {
-                null -> {
-                    sessionStore.setServerUrl(api.baseUrl.toString())
-                    sessionStore.setIntervalSecs(_state.value.intervalSecs)
-                    sessionStore.setSizeBucket(_state.value.sizeBucket)
-                    _state.update { it.copy(saving = false, pendingMigrationUrl = null) }
-                }
-                "UNAUTHORIZED" -> {
-                    sessionStore.setServerUrl(api.baseUrl.toString())
-                    sessionStore.clearToken()
-                    _state.update { it.copy(saving = false, pendingMigrationUrl = null) }
-                    onSignedOut()
-                }
-                else -> _state.update {
-                    it.copy(saving = false, pendingMigrationUrl = null, error = result)
-                }
-            }
+            val result = withContext(io) { probe(api) }
+            finishSave(result, api.baseUrl.toString(), clearPendingMigration = true)
         }
     }
 
@@ -208,10 +214,7 @@ class SettingsViewModel(
         val pendingUrl = _state.value.pendingMigrationUrl ?: return
         viewModelScope.launch {
             _state.update { it.copy(saving = true, error = null) }
-            sessionStore.setServerUrl(pendingUrl)
-            sessionStore.setIntervalSecs(_state.value.intervalSecs)
-            sessionStore.setSizeBucket(_state.value.sizeBucket)
-            sessionStore.clearToken()
+            applySettings(pendingUrl, clearToken = true)
             _state.update { it.copy(saving = false, pendingMigrationUrl = null) }
             onSignedOut()
         }
@@ -224,11 +227,18 @@ class SettingsViewModel(
     fun savePrefsOnly(onSaved: () -> Unit = {}) {
         if (_state.value.saving) return
         viewModelScope.launch {
-            _state.update { it.copy(saving = true) }
-            withContext(io) {
-                sessionStore.setIntervalSecs(_state.value.intervalSecs)
-                sessionStore.setSizeBucket(_state.value.sizeBucket)
+            val session = withContext(io) { sessionStore.session.first() }
+            val edited = LumenApi.normalizeBaseUrl(_state.value.serverUrl.trim())
+            val persisted = LumenApi.normalizeBaseUrl(session.serverUrl)
+            if (edited != persisted) {
+                // Never silently discard an edited server URL on Done.
+                _state.update {
+                    it.copy(error = "Server address changed — press Save to apply it before Done")
+                }
+                return@launch
             }
+            _state.update { it.copy(saving = true) }
+            withContext(io) { applySettings(session.serverUrl) }
             _state.update { it.copy(saving = false) }
             onSaved()
         }
