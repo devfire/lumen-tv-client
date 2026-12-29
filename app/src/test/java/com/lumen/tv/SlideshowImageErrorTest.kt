@@ -786,6 +786,24 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun resumeWhileLoadingDoesNotStartTheCountdown() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+        server.enqueue(slide(1))
+        server.enqueue(slide(2))
+        viewModel.next()
+        runCurrent()
+
+        // Slide 1 has not rendered when the slideshow is paused and resumed.
+        viewModel.togglePlay()
+        viewModel.togglePlay()
+        advanceTimeBy(60_000)
+        runCurrent()
+
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+    }
+
+    @Test
     fun prefetchUrlsOnlyEnqueuesImageUrlsNeverVideoUrls() {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         val entries = listOf(

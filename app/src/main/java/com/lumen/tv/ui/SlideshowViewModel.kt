@@ -153,6 +153,8 @@ class SlideshowViewModel(
     private var started = false
     private var signedOut = false
     private var videoEnded = false
+    /** True until the current slide's image has rendered (or is given up on); no countdown before that. */
+    private var awaitingRender = true
     private var currentIntervalSecs = 5
 
     /** Local slide window, keyed by position; guarded by its own lock (fills run on [io]). */
@@ -301,6 +303,7 @@ class SlideshowViewModel(
     }
 
     private fun markSlideReady(slide: Slide) {
+        awaitingRender = false
         viewModelScope.launch(io) { sessionStore.setPosition(slide.position) }
         failures = 0
         consecutiveSkips = 0
@@ -534,7 +537,13 @@ class SlideshowViewModel(
         return true
     }
 
+    /** Call before [slide] replaces the current one in [_state]. */
     private fun rememberSlide(slide: Slide) {
+        // The screen reloads only when the URL changes; an unchanged one stays rendered.
+        if (slide.item.image_url != _state.value.slide?.item?.image_url) {
+            awaitingRender = true
+            advanceJob?.cancel()
+        }
         itemRetries = 0
         val bucket = _state.value.sizeBucket
         synchronized(window) {
@@ -626,6 +635,7 @@ class SlideshowViewModel(
 
     private fun scheduleAdvance() {
         advanceJob?.cancel()
+        if (awaitingRender) return // [onImageRendered] starts the countdown.
         if (jumpJob?.isActive == true) return // The slide is being replaced; its countdown must not override the jump.
         val slide = _state.value.slide ?: return
         if (slide.total == 0L || !_state.value.playing || isVideoSlide(slide)) return
@@ -713,6 +723,7 @@ class SlideshowViewModel(
         if (countTowardsPause && consecutiveSkips >= cap) {
             loadGen++
             cancelInFlight()
+            awaitingRender = false // Nothing left to wait for: resuming counts down to the next slide.
             val pausedNotice = if (_state.value.relinkBanner) {
                 "Unable to load photos — slideshow paused. Relink account in server admin"
             } else {
