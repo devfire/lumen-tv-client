@@ -509,7 +509,8 @@ class SlideshowImageErrorTest {
 
         assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
         val refetchPath = server.takeRequest().path!!
-        assertTrue(refetchPath.startsWith("/v1/slideshow/prev?"))
+        // Re-fetch goes through LumenApi.slideAt (next aimed one back); at position 0 it omits position.
+        assertTrue(refetchPath.startsWith("/v1/slideshow/next?"))
         assertTrue(refetchPath.contains("size=720p"))
     }
 

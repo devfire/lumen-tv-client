@@ -18,6 +18,7 @@ import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.SizeBucket
 import com.lumen.tv.data.Slide
+import com.lumen.tv.data.SlideWindow
 import com.lumen.tv.data.accountStatus
 import com.lumen.tv.data.isTransient
 import com.lumen.tv.data.reconnectDelayMs
@@ -167,15 +168,11 @@ class SlideshowViewModel(
     private var awaitingRender = true
     private var currentIntervalSecs = 5
 
-    /** Local slide window, keyed by position; guarded by its own lock (fills run on [io]). */
-    private val window = LinkedHashMap<Long, Slide>()
-
-    private fun windowKeys(): Set<Long> = synchronized(window) { window.keys.toSet() }
+    /** Local slide window; main-thread only (fills switch to IO for the peek call alone). */
+    private val slideWindow = SlideWindow(WINDOW_MAX)
 
     /** Dispose prefetches for slides that are no longer in the window (all of them on sign-out/clear). */
-    private fun cancelStalePrefetches() = cancelPrefetch(windowKeys())
-    private var windowTotal: Long? = null
-    private var windowBucket: SizeBucket? = null
+    private fun cancelStalePrefetches() = cancelPrefetch(slideWindow.keys())
 
     /** A 4k bucket on a surface that renders at 1080p could only be downsampled; ask for 1080p instead. */
     private fun capBucket(bucket: SizeBucket): SizeBucket =
@@ -232,8 +229,8 @@ class SlideshowViewModel(
 
     /**
      * Fetch the landing slide for the accumulated [pendingDelta] in one
-     * call (`slideNext` aimed one before the landing position, the same
-     * trick as resume), then keep consuming steps queued while it flew.
+     * call (via [LumenApi.slideAt]), then keep consuming steps queued
+     * while it flew.
      */
     private fun launchJump() {
         val gen = ++loadGen
@@ -256,9 +253,8 @@ class SlideshowViewModel(
                 }
                 val landing = (current.position + d).mod(current.total)
                 if (landing == current.position) continue // Full-loop delta: already there.
-                val beforeLanding = (landing - 1).mod(current.total)
                 fetch(
-                    apiCall = { api.slideNext(beforeLanding, _state.value.sizeBucket, albumId) },
+                    apiCall = { api.slideAt(landing, _state.value.sizeBucket, albumId) },
                     gen = gen,
                 )
                 // Loop: consume any steps pressed while this fetch was in flight.
@@ -429,12 +425,8 @@ class SlideshowViewModel(
                         return
                     }
                     _state.update { it.copy(relinkBanner = me.value.accounts.anyNeedsRelink()) }
-                    // `next` returns the slide after `position`, so aim one back;
-                    // null (or 0) starts from the first photo.
-                    val startFrom =
-                        if (startPosition == null || startPosition == 0L) null else startPosition - 1
                     fetch(
-                        apiCall = { api.slideNext(startFrom, _state.value.sizeBucket, albumId) },
+                        apiCall = { api.slideAt(startPosition, _state.value.sizeBucket, albumId) },
                         gen = ++loadGen,
                     )
                     return
@@ -521,9 +513,7 @@ class SlideshowViewModel(
         val current = _state.value.slide ?: return false
         if (current.total <= 0L) return false
         val target = (current.position + delta).mod(current.total)
-        val slide = synchronized(window) {
-            if (windowBucket != _state.value.sizeBucket) null else window[target]?.takeIf { it.total == current.total }
-        } ?: return false
+        val slide = slideWindow.lookup(target, _state.value.sizeBucket, current.total) ?: return false
         ++loadGen // Invalidate any in-flight server fetch/peek for the old slide.
         cancelInFlight()
         failures = 0
@@ -542,48 +532,10 @@ class SlideshowViewModel(
             advanceJob?.cancel()
         }
         itemRetries = 0
-        val bucket = _state.value.sizeBucket
-        synchronized(window) {
-            if (windowBucket != bucket || windowTotal != slide.total) {
-                window.clear()
-                windowBucket = bucket
-                windowTotal = slide.total
-            }
-            window[slide.position] = slide
-            trimWindowLocked(slide.position)
-        }
+        slideWindow.remember(slide, _state.value.sizeBucket)
     }
 
-    private fun addToWindow(entries: List<PeekEntry>, total: Long, bucket: SizeBucket) {
-        synchronized(window) {
-            if (windowBucket != bucket || windowTotal != total) {
-                window.clear()
-                windowBucket = bucket
-                windowTotal = total
-            }
-            entries.forEach { window[it.position] = Slide(it.position, total, it.item) }
-            _state.value.slide?.let { trimWindowLocked(it.position) }
-        }
-    }
-
-    private fun clearWindow() {
-        synchronized(window) {
-            window.clear()
-            windowTotal = null
-            windowBucket = null
-        }
-    }
-
-    /** Keep the [WINDOW_MAX] slides closest (circularly) to [center]. Caller holds the window lock. */
-    private fun trimWindowLocked(center: Long) {
-        val total = windowTotal ?: return
-        if (total <= 0L || window.size <= WINDOW_MAX) return
-        val keep = window.keys
-            .sortedBy { pos -> minOf((pos - center).mod(total), (center - pos).mod(total)) }
-            .take(WINDOW_MAX)
-            .toSet()
-        window.keys.retainAll(keep)
-    }
+    private fun clearWindow() = slideWindow.clear()
 
     /**
      * Top up the window around [position]: peek [WINDOW_AHEAD] forward,
@@ -599,38 +551,31 @@ class SlideshowViewModel(
         val gen = loadGen
         val total = _state.value.slide?.total ?: 0L
         if (total <= 1L) return
-        prefetchJob = viewModelScope.launch(io) {
+        prefetchJob = viewModelScope.launch {
             // Peek only for neighbours the window does not already hold.
-            if (windowMissing(position, total, bucket, dir = 1, count = minOf(WINDOW_AHEAD.toLong(), total - 1))) {
-                when (val peek = api.peek(position, WINDOW_AHEAD, bucket, albumId)) {
-                    is ApiResult.Ok -> if (gen == loadGen) {
-                        addToWindow(peek.value.items, peek.value.total, bucket)
-                        prefetch(peek.value.items)
-                    }
-                    else -> Unit // Swallowed: never blocks the current slide.
+            // IO only for the API call; the generation check and window
+            // update run on main, so a stale fill cannot touch a newer window.
+            // Failures are swallowed: a window miss just falls back to the server.
+            if (slideWindow.missing(position, total, bucket, dir = 1, count = minOf(WINDOW_AHEAD.toLong(), total - 1))) {
+                val peek = withContext(io) { api.peek(position, WINDOW_AHEAD, bucket, albumId) }
+                if (peek is ApiResult.Ok && gen == loadGen) {
+                    slideWindow.add(peek.value.items, peek.value.total, bucket, _state.value.slide?.position)
+                    prefetch(peek.value.items)
                 }
             }
             if (gen != loadGen) return@launch
             val behindCount = minOf(WINDOW_BEHIND.toLong(), total - 1).toInt()
-            if (!windowMissing(position, total, bucket, dir = -1, count = behindCount.toLong())) return@launch
+            if (!slideWindow.missing(position, total, bucket, dir = -1, count = behindCount.toLong())) return@launch
             // peek(anchor) returns the entries after anchor, so anchoring
             // behindCount+1 back yields exactly the behindCount predecessors.
             val anchor = (position - behindCount.toLong() - 1L).mod(total)
-            when (val peek = api.peek(anchor, behindCount, bucket, albumId)) {
-                is ApiResult.Ok -> if (gen == loadGen) {
-                    addToWindow(peek.value.items, peek.value.total, bucket)
-                    prefetch(peek.value.items)
-                }
-                else -> Unit
+            val peek = withContext(io) { api.peek(anchor, behindCount, bucket, albumId) }
+            if (peek is ApiResult.Ok && gen == loadGen) {
+                slideWindow.add(peek.value.items, peek.value.total, bucket, _state.value.slide?.position)
+                prefetch(peek.value.items)
             }
         }
     }
-
-    /** True when the window has no usable entries or misses a neighbour of [position] in direction [dir]. */
-    private fun windowMissing(position: Long, total: Long, bucket: SizeBucket, dir: Long, count: Long): Boolean =
-        synchronized(window) {
-            windowBucket != bucket || (1..count).any { (position + dir * it).mod(total) !in window }
-        }
 
     private fun isVideoSlide(slide: Slide?): Boolean =
         resolveVideoUrl(slide?.item, api) != null
@@ -705,9 +650,8 @@ class SlideshowViewModel(
     }
 
     /**
-     * Re-fetch the *current* slide at [size] after a decode failure: `prev`
-     * with `position + 1` wraps back onto the same entry, and the server
-     * rebuilds its `image_url` at the new bucket.
+     * Re-fetch the *current* slide at [size] after a decode failure; the
+     * server rebuilds its `image_url` at the new bucket.
      */
     private fun refetchCurrentAt(size: SizeBucket) {
         val slide = _state.value.slide ?: return
@@ -715,8 +659,7 @@ class SlideshowViewModel(
         cancelInFlight()
         resetPendingNav()
         fetchJob = viewModelScope.launch {
-            val beforeCurrent = if (slide.total > 0) (slide.position + 1) % slide.total else slide.position
-            when (val res = withContext(io) { api.slidePrev(beforeCurrent, size, albumId) }) {
+            when (val res = withContext(io) { api.slideAt(slide.position, size, albumId) }) {
                 is ApiResult.Ok -> {
                     if (gen != loadGen) return@launch
                     failures = 0

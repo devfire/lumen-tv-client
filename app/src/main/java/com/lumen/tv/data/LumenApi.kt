@@ -93,6 +93,14 @@ class LumenApi(
 
     suspend fun slidePrev(position: Long?, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Slide> =
         getJson("/v1/slideshow/prev", slideParams(position, size, albumId))
+    /**
+     * The slide at [position] itself. The API has no get-by-position call:
+     * `next` returns the slide *after* the given position, so aim one back.
+     * Position null (or 0) starts from the first photo.
+     */
+    suspend fun slideAt(position: Long?, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Slide> =
+        if (position == null || position == 0L) slideNext(null, size, albumId)
+        else slideNext(position - 1, size, albumId)
 
     suspend fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Peek> {
         val params = slideParams(position, size, albumId).toMutableList()
