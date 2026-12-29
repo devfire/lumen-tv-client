@@ -3,8 +3,10 @@ package com.lumen.tv.data
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -19,7 +21,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 
-private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore("lumen_session")
+private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "lumen_session",
+    // A damaged file would otherwise fail every launch; start over at server setup.
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 data class Session(
     val serverUrl: String = "",
@@ -34,7 +40,10 @@ data class Session(
     val intervalSecs: Int = 5,
     /** Album picker sort order (`AlbumSort` name); unknown → title order. */
     val albumSort: String = "Title",
-)
+) {
+    /** Keeps the bearer token out of logs and crash reports. */
+    override fun toString(): String = "Session(deviceId=$deviceId, paired=${deviceToken != null})"
+}
 
 /**
  * Preferences DataStore `lumen_session` (excluded from cloud backup and device transfer).
@@ -62,7 +71,7 @@ class SessionStore(
         private set
 
     val session: Flow<Session> = store.data.map { p ->
-        val token = p[Keys.EncryptedDeviceToken]?.let(tokenCrypto::decrypt)
+        val token = p[Keys.EncryptedDeviceToken]?.let { (readToken(it) as? Decryption.Ok)?.token }
             ?: p[Keys.LegacyDeviceToken]
         Session(
             serverUrl = p[Keys.ServerUrl] ?: "",
@@ -78,41 +87,55 @@ class SessionStore(
     }
 
     /**
+     * A readable token is also published to [cachedToken], so [session] never reports a
+     * token that the auth interceptor doesn't send (the resulting 401 would sign out).
+     */
+    private fun readToken(encrypted: String): Decryption =
+        tokenCrypto.decrypt(encrypted).also { if (it is Decryption.Ok) cachedToken = it.token }
+
+    /**
      * Load persisted token and server origin into memory; call once at startup.
      *
      * Migrates any legacy plaintext `device_token` to encrypted storage in place, and
-     * drops unreadable ciphertext (e.g. after a keystore wipe) so the UI cleanly re-pairs.
+     * drops ciphertext that can never be read (e.g. after a keystore wipe) so the UI
+     * cleanly re-pairs. A keystore that is merely unavailable keeps the pairing.
      */
     suspend fun refreshCache() {
         val prefs = store.data.first()
         val encrypted = prefs[Keys.EncryptedDeviceToken]
         val legacy = prefs[Keys.LegacyDeviceToken]
-        val resolvedToken: String? = when {
-            encrypted != null -> {
-                val decrypted = tokenCrypto.decrypt(encrypted)
-                if (decrypted == null) {
+        if (encrypted != null) {
+            when (readToken(encrypted)) {
+                is Decryption.Ok -> if (legacy != null) {
+                    store.edit { it.remove(Keys.LegacyDeviceToken) }
+                }
+                Decryption.Corrupt -> {
                     store.edit {
                         it.remove(Keys.EncryptedDeviceToken)
                         it.remove(Keys.LegacyDeviceToken)
                         it.remove(Keys.DeviceId)
                         it.remove(Keys.DeviceName)
                     }
-                } else if (legacy != null) {
-                    store.edit { it.remove(Keys.LegacyDeviceToken) }
+                    cachedToken = null
                 }
-                decrypted
+                Decryption.Unavailable -> Unit
             }
-            legacy != null -> {
-                val reEncrypted = tokenCrypto.encrypt(legacy)
+        } else if (legacy != null) {
+            val reEncrypted = try {
+                tokenCrypto.encrypt(legacy)
+            } catch (e: Exception) {
+                // Keystore failures share no narrower supertype. Migrate on a later launch.
+                Log.w("SessionStore", "Failed to encrypt the stored token", e)
+                null
+            }
+            if (reEncrypted != null) {
                 store.edit {
                     it[Keys.EncryptedDeviceToken] = reEncrypted
                     it.remove(Keys.LegacyDeviceToken)
                 }
-                legacy
             }
-            else -> null
+            cachedToken = legacy
         }
-        cachedToken = resolvedToken
         cachedServerOrigin = prefs[Keys.ServerUrl]?.let { LumenApi.normalizeBaseUrl(it) }
     }
 

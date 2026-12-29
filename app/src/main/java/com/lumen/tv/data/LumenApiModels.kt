@@ -44,7 +44,9 @@ sealed class PairPoll {
         val device_id: Long,
         val device_name: String,
         val device_token: String,
-    ) : PairPoll()
+    ) : PairPoll() {
+        override fun toString(): String = "Approved(device_id=$device_id, device_name=$device_name)"
+    }
 }
 
 @Serializable

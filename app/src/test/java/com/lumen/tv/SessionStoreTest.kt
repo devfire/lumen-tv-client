@@ -13,9 +13,11 @@ import coil3.asImage
 import coil3.memory.MemoryCache
 import com.lumen.tv.data.AesGcmTokenCrypto
 import com.lumen.tv.data.DEFAULT_SIZE
+import com.lumen.tv.data.Decryption
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.TokenCrypto
 import java.io.File
+import java.security.ProviderException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -100,8 +102,8 @@ class SessionStoreTest {
         val c2 = crypto.encrypt(secret)
         assertTrue(c1.startsWith(AesGcmTokenCrypto.PREFIX))
         assertNotEquals("Each encryption must use a fresh random IV", c1, c2)
-        assertEquals(secret, crypto.decrypt(c1))
-        assertEquals(secret, crypto.decrypt(c2))
+        assertEquals(secret, (crypto.decrypt(c1) as Decryption.Ok).token)
+        assertEquals(secret, (crypto.decrypt(c2) as Decryption.Ok).token)
 
         val s = store(file, crypto)
         s.setPairing(secret, 42L, "Bedroom TV")
@@ -159,6 +161,30 @@ class SessionStoreTest {
         assertNull(s2.cachedToken)
         assertNull(s2.session.first().deviceToken)
         assertNull(s2.session.first().deviceId)
+        storeScope.cancel()
+    }
+
+    @Test
+    fun unavailableKeystoreKeepsThePairing() = runTest {
+        val file = File(tmp.root, "unavailable-${System.nanoTime()}.preferences_pb")
+        val crypto = testTokenCrypto()
+        store(file, crypto).setPairing("tok-keep", 3L, "Den")
+        storeScope.cancel()
+
+        val broken = store(
+            file,
+            AesGcmTokenCrypto(
+                keyProvider = { throw ProviderException("busy") },
+                existingKey = { throw ProviderException("busy") },
+            ),
+        )
+        broken.refreshCache()
+        assertNull(broken.session.first().deviceToken)
+        storeScope.cancel()
+
+        val recovered = store(file, crypto)
+        recovered.refreshCache()
+        assertEquals("tok-keep", recovered.cachedToken)
         storeScope.cancel()
     }
 

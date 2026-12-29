@@ -12,4 +12,4 @@ import javax.crypto.SecretKey
  */
 fun testTokenCrypto(
     key: SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey(),
-): TokenCrypto = AesGcmTokenCrypto(keyProvider = { key })
+): TokenCrypto = AesGcmTokenCrypto(keyProvider = { key }, existingKey = { key })
