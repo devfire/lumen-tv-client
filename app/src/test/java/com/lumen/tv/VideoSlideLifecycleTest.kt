@@ -32,6 +32,7 @@ class VideoSlideLifecycleTest {
                 slideId = 1,
                 videoUrl = "http://h/v1/media/1/video",
                 retryNonce = 0,
+                replayNonce = 0,
                 posterRequest = null,
                 imageLoader = ImageLoader(activity),
                 playing = true,

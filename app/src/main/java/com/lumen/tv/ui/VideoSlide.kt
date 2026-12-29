@@ -49,7 +49,9 @@ private const val STUCK_BUFFERING_TIMEOUT_MS = 90_000
  * One video slide. The player exists only while the activity is started:
  * Home stops the activity without disposing the composition, so releasing on
  * stop is what ends audio, streaming and decoding. Coming back resumes at the
- * same position.
+ * same position. So does an error retry ([retryNonce]: the position saved
+ * when the failed player was released carries over); only a replay
+ * ([replayNonce]) or a different slide starts from the beginning.
  *
  * [onFocusLost] reports that another app took audio focus for good, which
  * pauses the player behind the caller's back.
@@ -60,6 +62,7 @@ internal fun VideoSlide(
     slideId: Long,
     videoUrl: String,
     retryNonce: Int,
+    replayNonce: Int,
     posterRequest: ImageRequest?,
     imageLoader: ImageLoader,
     playing: Boolean,
@@ -75,11 +78,12 @@ internal fun VideoSlide(
     val currentOnEnded by rememberUpdatedState(onEnded)
     val currentOnError by rememberUpdatedState(onError)
     val currentOnFocusLost by rememberUpdatedState(onFocusLost)
-    var firstFrameRendered by remember(slideId, videoUrl, retryNonce) { mutableStateOf(false) }
-    var resumeMs by remember(slideId, videoUrl, retryNonce) { mutableLongStateOf(0L) }
+    var firstFrameRendered by remember(slideId, videoUrl, retryNonce, replayNonce) { mutableStateOf(false) }
+    // Not keyed on retryNonce: a retry keeps the position saved on release below.
+    var resumeMs by remember(slideId, videoUrl, replayNonce) { mutableLongStateOf(0L) }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
 
-    LifecycleStartEffect(slideId, videoUrl, retryNonce) {
+    LifecycleStartEffect(slideId, videoUrl, retryNonce, replayNonce) {
         val started = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(videoDataSourceFactory))
             .setAudioAttributes(MOVIE_AUDIO, /* handleAudioFocus = */ true)

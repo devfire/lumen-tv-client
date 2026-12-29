@@ -303,6 +303,7 @@ fun SlideshowScreen(
                     slideId = slide.item.id,
                     videoUrl = videoUrl,
                     retryNonce = state.imageRetryNonce,
+                    replayNonce = state.videoReplayNonce,
                     posterRequest = request,
                     imageLoader = imageLoader,
                     playing = state.playing,

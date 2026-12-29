@@ -40,8 +40,8 @@ import kotlinx.coroutines.withContext
 internal sealed interface MediaErrorAction {
     data object SignOut : MediaErrorAction
 
-    /** Retry the same item; [capped] when the server answered, as the failure may be permanent. */
-    data class Retry(val capped: Boolean) : MediaErrorAction
+    /** Retry the same item, up to [MAX_ITEM_RETRIES] times (see [SlideshowViewModel.retryOrSkip]). */
+    data object Retry : MediaErrorAction
     data class Skip(val notice: String, val relink: Boolean = false) : MediaErrorAction
 }
 
@@ -56,15 +56,16 @@ internal fun classifyHttpStatus(status: Int, video: Boolean): MediaErrorAction {
         404 -> MediaErrorAction.Skip("$media unavailable — skipped")
         409 -> MediaErrorAction.Skip("Account needs relink — skipped", relink = true)
         413 -> MediaErrorAction.Skip("$media too large — skipped")
-        408, 429 -> MediaErrorAction.Retry(capped = true)
+        408, 429 -> MediaErrorAction.Retry
         in 400..499 -> MediaErrorAction.Skip(if (video) VIDEO_BROKEN else PHOTO_BROKEN)
-        else -> MediaErrorAction.Retry(capped = true)
+        else -> MediaErrorAction.Retry
     }
 }
 
 /**
  * Classifies a Media3 [PlaybackException]: HTTP statuses as [classifyHttpStatus];
- * IO/stall→uncapped retry; codec/container/other→skip.
+ * IO/stall→retry (capped by [MAX_ITEM_RETRIES], like HTTP retries — a server that
+ * always stalls on one video must not loop it forever); codec/container/other→skip.
  */
 internal fun classifyVideoError(error: PlaybackException): MediaErrorAction {
     val http = generateSequence<Throwable>(error.cause) { it.cause }
@@ -76,7 +77,7 @@ internal fun classifyVideoError(error: PlaybackException): MediaErrorAction {
         error.errorCode in 2000..2999 ||
         generateSequence<Throwable>(error.cause) { it.cause }.take(8).any { it is IOException }
     return if (isIoOrStall) {
-        MediaErrorAction.Retry(capped = false)
+        MediaErrorAction.Retry
     } else {
         MediaErrorAction.Skip(VIDEO_BROKEN)
     }
@@ -101,8 +102,10 @@ data class SlideshowUiState(
     val notice: String? = null,
     val playing: Boolean = true,
     val sizeBucket: String = com.lumen.tv.data.DEFAULT_SIZE,
-    /** Bump to make the screen load the current media again: a retry after a failure, or a video replay. */
+    /** Bump to make the screen load the current media again after a failure; a video retry resumes where it failed. */
     val imageRetryNonce: Int = 0,
+    /** Bump to restart the current video from the beginning (replay, not a retry). */
+    val videoReplayNonce: Int = 0,
 )
 
 /** Server caps peek at [MAX_PEEK_N]; the window keeps that many ahead. */
@@ -256,11 +259,11 @@ class SlideshowViewModel(
         }
     }
 
-    /** A new nonce makes the screen rebuild the player, which starts the current video over. */
+    /** A new replay nonce makes the screen rebuild the player, which starts the current video over. */
     private fun replayVideo() {
         ++loadGen // A pending error retry would restart the replay.
         cancelInFlight()
-        _state.update { it.copy(reconnecting = false, imageRetryNonce = it.imageRetryNonce + 1) }
+        _state.update { it.copy(reconnecting = false, videoReplayNonce = it.videoReplayNonce + 1) }
     }
 
     private fun resetPendingNav() {
@@ -334,7 +337,7 @@ class SlideshowViewModel(
             error is HttpException -> onImageHttpError(error.response.code)
             // ImageDecoder's DecodeException extends IOException, so it is tested first.
             Build.VERSION.SDK_INT >= 28 && error is ImageDecoder.DecodeException -> onImageDecodeFailure()
-            error is IOException -> retrySameImage()
+            error is IOException -> onMediaError(MediaErrorAction.Retry)
             else -> onImageDecodeFailure()
         }
     }
@@ -638,7 +641,7 @@ class SlideshowViewModel(
     private fun onMediaError(action: MediaErrorAction) {
         when (action) {
             MediaErrorAction.SignOut -> signOut()
-            is MediaErrorAction.Retry -> if (action.capped) retryOrSkip() else retrySameImage()
+            MediaErrorAction.Retry -> retryOrSkip()
             is MediaErrorAction.Skip -> {
                 if (action.relink) {
                     _state.update { it.copy(relinkBanner = true) }
@@ -648,9 +651,19 @@ class SlideshowViewModel(
         }
     }
 
-    /** Retry up to [MAX_ITEM_RETRIES] times, then move on if there is another item. */
+    /**
+     * Retry up to [MAX_ITEM_RETRIES] times, then move on if there is another
+     * item. A single-item slideshow has nowhere to move on to, so it pauses
+     * instead of replaying the same broken item forever.
+     */
     private fun retryOrSkip() {
-        if (itemRetries >= MAX_ITEM_RETRIES && (_state.value.slide?.total ?: 0L) > 1L) {
+        val total = _state.value.slide?.total ?: 0L
+        if (itemRetries >= MAX_ITEM_RETRIES && total == 1L) {
+            // The skip cap is min(MAX_CONSECUTIVE_SKIPS, total) = 1, so this pauses
+            // (skipBroken replaces the notice with its paused one).
+            val media = if (isCurrentSlideVideo()) "Video" else "Photo"
+            skipBroken("$media failed to load — skipped", countTowardsPause = true)
+        } else if (itemRetries >= MAX_ITEM_RETRIES && total > 1L) {
             val media = if (isCurrentSlideVideo()) "Video" else "Photo"
             // Never pauses: the retries already spaced the requests, and an outage must heal unattended.
             skipBroken("$media failed to load — skipped", countTowardsPause = false)

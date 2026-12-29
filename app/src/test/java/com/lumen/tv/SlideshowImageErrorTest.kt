@@ -107,6 +107,10 @@ class SlideshowImageErrorTest {
         )
 
     @OptIn(UnstableApi::class)
+    private fun ioVideoError(): PlaybackException =
+        PlaybackException("io", IOException("reset"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+
+    @OptIn(UnstableApi::class)
     private fun httpVideoError(code: Int): PlaybackException {
         val cause = HttpDataSource.InvalidResponseCodeException(
             code,
@@ -277,6 +281,27 @@ class SlideshowImageErrorTest {
         viewModel.onImageHttpError(502)
         runCurrent()
 
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertTrue(viewModel.state.value.playing)
+    }
+
+    @Test
+    fun persistentPhotoIoErrorSkipsAfterFourRetries() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+
+        repeat(4) {
+            viewModel.onImageError(IOException("reset"))
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+
+        server.enqueue(slide(1))
+        viewModel.onImageError(IOException("reset"))
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
         assertEquals(1L, viewModel.state.value.slide!!.position)
         assertTrue(viewModel.state.value.playing)
     }
@@ -616,15 +641,74 @@ class SlideshowImageErrorTest {
 
         ready()
         viewModel.onVideoEnded()
-        assertEquals(1, viewModel.state.value.imageRetryNonce)
+        assertEquals(1, viewModel.state.value.videoReplayNonce)
+        // A replay is not a retry: the retry nonce (which resumes) must not move.
+        assertEquals(0, viewModel.state.value.imageRetryNonce)
 
         // Ending while paused replays on resume.
         ready()
         viewModel.togglePlay()
         viewModel.onVideoEnded()
-        assertEquals(1, viewModel.state.value.imageRetryNonce)
+        assertEquals(1, viewModel.state.value.videoReplayNonce)
         viewModel.togglePlay()
-        assertEquals(2, viewModel.state.value.imageRetryNonce)
+        assertEquals(2, viewModel.state.value.videoReplayNonce)
+    }
+
+    @Test
+    fun persistentVideoStallSkipsAfterFourRetries() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(0, total = 5))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        val nonceBefore = viewModel.state.value.imageRetryNonce
+
+        repeat(4) {
+            viewModel.onVideoError(ioVideoError())
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+        assertEquals(nonceBefore + 4, viewModel.state.value.imageRetryNonce)
+        assertEquals(0, viewModel.state.value.videoReplayNonce)
+        assertTrue(viewModel.state.value.playing)
+
+        server.enqueue(videoSlide(1, total = 5))
+        viewModel.onVideoError(ioVideoError())
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertTrue(viewModel.state.value.playing)
+        assertTrue(viewModel.state.value.notice!!.contains("skipped"))
+    }
+
+    @Test
+    fun persistentVideoStallInSingleItemSlideshowPausesAfterFourRetries() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(0, total = 1))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+
+        repeat(4) {
+            viewModel.onVideoError(ioVideoError())
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertTrue(viewModel.state.value.playing)
+
+        val requestsBefore = server.requestCount
+        viewModel.onVideoError(ioVideoError())
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertFalse(viewModel.state.value.playing)
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+        assertTrue(viewModel.state.value.notice!!.contains("paused"))
+        assertEquals(requestsBefore, server.requestCount)
     }
 
     @OptIn(UnstableApi::class)
@@ -640,16 +724,11 @@ class SlideshowImageErrorTest {
             assertFalse(skip.relink)
         }
         for (status in listOf(408, 429, 502)) {
-            assertEquals(MediaErrorAction.Retry(capped = true), classifyVideoError(httpVideoError(status)))
+            assertEquals(MediaErrorAction.Retry, classifyVideoError(httpVideoError(status)))
         }
+        assertEquals(MediaErrorAction.Retry, classifyVideoError(ioVideoError()))
         assertEquals(
-            MediaErrorAction.Retry(capped = false),
-            classifyVideoError(
-                PlaybackException("io", IOException("reset"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
-            ),
-        )
-        assertEquals(
-            MediaErrorAction.Retry(capped = false),
+            MediaErrorAction.Retry,
             classifyVideoError(PlaybackException("stall", null, PlaybackException.ERROR_CODE_TIMEOUT)),
         )
 
