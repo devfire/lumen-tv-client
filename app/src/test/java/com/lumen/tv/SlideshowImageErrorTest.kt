@@ -117,6 +117,15 @@ class SlideshowImageErrorTest {
         return PlaybackException("HTTP $code", cause, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
     }
 
+    private fun peek(positions: List<Long>, total: Long = 5): MockResponse {
+        val items = positions.joinToString(",") { pos ->
+            """{"position":$pos,"item":{"id":$pos,"taken_at":1,"tz_offset":0,"image_url":"/v1/media/$pos/image?size=1080p"}}"""
+        }
+        return MockResponse().setResponseCode(200)
+            .addHeader("Content-Type", "application/json")
+            .setBody("""{"total":$total,"items":[$items]}""")
+    }
+
     private fun vm(albumId: Long? = null): SlideshowViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return SlideshowViewModel(
@@ -133,6 +142,12 @@ class SlideshowImageErrorTest {
         server.enqueue(slide(pos))
         // onImageRendered fires a peek; with io = Main an unanswered peek
         // would block the test thread on a socket read forever.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        // Second peek: the window fill seeds predecessors behind the slide.
         server.enqueue(
             MockResponse().setResponseCode(200)
                 .addHeader("Content-Type", "application/json")
@@ -266,6 +281,12 @@ class SlideshowImageErrorTest {
         )
         server.enqueue(me())
         server.enqueue(slide(0))
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        // Second peek: the window fill seeds predecessors behind the slide.
         server.enqueue(
             MockResponse().setResponseCode(200)
                 .addHeader("Content-Type", "application/json")
@@ -423,6 +444,12 @@ class SlideshowImageErrorTest {
                 .addHeader("Content-Type", "application/json")
                 .setBody("{\"total\":5,\"items\":[]}"),
         )
+        // Second peek: the window fill seeds predecessors behind the slide.
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
         val viewModel = vm()
         viewModel.start()
         runCurrent()
@@ -457,6 +484,12 @@ class SlideshowImageErrorTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.enqueue(me())
         server.enqueue(videoSlide(0))
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("{\"total\":5,\"items\":[]}"),
+        )
+        // Second peek: the window fill seeds predecessors behind the slide.
         server.enqueue(
             MockResponse().setResponseCode(200)
                 .addHeader("Content-Type", "application/json")
@@ -575,6 +608,57 @@ class SlideshowImageErrorTest {
         assertTrue(viewModel.state.value.notice!!.contains("paused"))
         assertEquals("1080p", viewModel.state.value.sizeBucket)
         assertEquals(requestsBeforeCap, server.requestCount)
+    }
+
+    @Test
+    fun windowedStepsResolveLocallyInBothDirectionsAndWrap() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(slide(0))
+        server.enqueue(peek(listOf(1, 2))) // ahead window
+        server.enqueue(peek(listOf(3, 4))) // behind seed
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        viewModel.onImageRendered()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        repeat(server.requestCount) { server.takeRequest() }
+        val requestsAfterFill = server.requestCount
+
+        viewModel.next()
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        viewModel.next()
+        assertEquals(2L, viewModel.state.value.slide!!.position)
+        viewModel.prev()
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        viewModel.prev()
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+        viewModel.prev() // wraps to the behind-seeded last slide
+        assertEquals(4L, viewModel.state.value.slide!!.position)
+        viewModel.next() // wraps forward again
+        assertEquals(0L, viewModel.state.value.slide!!.position)
+
+        // Every step above was served from the local window.
+        assertEquals(requestsAfterFill, server.requestCount)
+    }
+
+    @Test
+    fun windowMissFallsBackToServerNext() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0) // peek returns no items: window holds only slide 0
+        server.enqueue(slide(1))
+
+        viewModel.next()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertTrue(server.takeRequest().path!!.startsWith("/v1/slideshow/next"))
     }
 
     @Test

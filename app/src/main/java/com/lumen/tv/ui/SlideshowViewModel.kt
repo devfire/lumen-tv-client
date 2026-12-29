@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.lumen.tv.data.AccountStatus
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.MAX_PEEK_N
 import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.Slide
@@ -87,7 +88,10 @@ data class SlideshowUiState(
     val imageRetryNonce: Int = 0,
 )
 
-private const val PEEK_N = 2
+/** Server caps peek at [MAX_PEEK_N]; the window keeps that many ahead. */
+private const val WINDOW_AHEAD = MAX_PEEK_N
+private const val WINDOW_BEHIND = 8
+private const val WINDOW_MAX = WINDOW_AHEAD + WINDOW_BEHIND + 1
 private const val FALLBACK_SIZE = "720p"
 internal const val MAX_CONSECUTIVE_SKIPS = 5
 
@@ -98,6 +102,11 @@ internal const val MAX_CONSECUTIVE_SKIPS = 5
  *
  * [prefetch] is injected (Screen wires Coil): keeps this ViewModel
  * context-free and unit-testable.
+ *
+ * Navigation is windowed: peeked/visited slides are kept in a small
+ * position-keyed window (bounded by [WINDOW_MAX], tagged with the size
+ * bucket and total they were fetched at). [next]/[prev] resolve inside
+ * the window with no API call; only a step outside it hits the server.
  */
 class SlideshowViewModel(
     private val api: LumenApi,
@@ -125,6 +134,11 @@ class SlideshowViewModel(
     private var videoEnded = false
     private var currentIntervalSecs = 5
 
+    /** Local slide window, keyed by position; guarded by its own lock (fills run on [io]). */
+    private val window = LinkedHashMap<Long, Slide>()
+    private var windowTotal: Long? = null
+    private var windowBucket: String? = null
+
     fun start() {
         if (started) return
         started = true
@@ -141,17 +155,14 @@ class SlideshowViewModel(
 
     fun next() {
         consecutiveSkips = 0
+        if (tryLocalStep(1)) return
         move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
     }
 
     fun prev() {
         consecutiveSkips = 0
-        val gen = ++loadGen
-        cancelInFlight()
-        fetchJob = viewModelScope.launch {
-            val pos = _state.value.slide?.position
-            fetch(apiCall = { api.slidePrev(pos, _state.value.sizeBucket, albumId) }, gen = gen, allowRefetch = true)
-        }
+        if (tryLocalStep(-1)) return
+        move { pos -> api.slidePrev(pos, _state.value.sizeBucket, albumId) }
     }
 
     fun togglePlay() {
@@ -202,7 +213,7 @@ class SlideshowViewModel(
         consecutiveSkips = 0
         imageRetried = false
         _state.update { it.copy(reconnecting = false, loading = false) }
-        launchPrefetch(slide.position)
+        launchWindowFill(slide.position)
     }
 
     /** Coil `onError` with an HTTP status (body unavailable to the loader). */
@@ -270,6 +281,7 @@ class SlideshowViewModel(
                     currentIntervalSecs = interval
                     if (sizeChanged) {
                         imageRetried = false
+                        clearWindow() // Window image URLs are built at the old bucket.
                         _state.update { it.copy(sizeBucket = bucket) }
                         if (_state.value.slide != null && !isCurrentSlideVideo()) {
                             refetchCurrentAt(bucket)
@@ -352,6 +364,7 @@ class SlideshowViewModel(
                 is ApiResult.Ok -> {
                     if (gen != loadGen) return
                     failures = 0
+                    rememberSlide(res.value)
                     _state.update {
                         it.copy(
                             slide = res.value,
@@ -374,6 +387,7 @@ class SlideshowViewModel(
                             is ApiResult.Ok -> {
                                 if (gen != loadGen) return
                                 failures = 0
+                                rememberSlide(retry.value)
                                 _state.update {
                                     it.copy(slide = retry.value, loading = true, reconnecting = false)
                                 }
@@ -420,14 +434,107 @@ class SlideshowViewModel(
         }
     }
 
-    private fun launchPrefetch(position: Long) {
+    /**
+     * Resolve a step of [delta] (±1, wrapping) from the local window.
+     * Returns false when the target is not windowed (or the window was
+     * fetched at another bucket/total), leaving the caller to ask the server.
+     */
+    private fun tryLocalStep(delta: Long): Boolean {
+        val current = _state.value.slide ?: return false
+        if (current.total <= 0L) return false
+        val target = (current.position + delta).mod(current.total)
+        val slide = synchronized(window) {
+            if (windowBucket != _state.value.sizeBucket) null else window[target]?.takeIf { it.total == current.total }
+        } ?: return false
+        ++loadGen // Invalidate any in-flight server fetch/peek for the old slide.
+        cancelInFlight()
+        failures = 0
+        rememberSlide(slide)
+        _state.update {
+            it.copy(slide = slide, loading = true, reconnecting = false, empty = false)
+        }
+        return true
+    }
+
+    private fun rememberSlide(slide: Slide) {
+        val bucket = _state.value.sizeBucket
+        synchronized(window) {
+            if (windowBucket != bucket || windowTotal != slide.total) {
+                window.clear()
+                windowBucket = bucket
+                windowTotal = slide.total
+            }
+            window[slide.position] = slide
+            trimWindowLocked(slide.position)
+        }
+    }
+
+    private fun addToWindow(entries: List<PeekEntry>, total: Long, bucket: String) {
+        synchronized(window) {
+            if (windowBucket != bucket || windowTotal != total) {
+                window.clear()
+                windowBucket = bucket
+                windowTotal = total
+            }
+            entries.forEach { window[it.position] = Slide(it.position, total, it.item) }
+            _state.value.slide?.let { trimWindowLocked(it.position) }
+        }
+    }
+
+    private fun clearWindow() {
+        synchronized(window) {
+            window.clear()
+            windowTotal = null
+            windowBucket = null
+        }
+    }
+
+    /** Keep the [WINDOW_MAX] slides closest (circularly) to [center]. Caller holds the window lock. */
+    private fun trimWindowLocked(center: Long) {
+        val total = windowTotal ?: return
+        if (total <= 0L || window.size <= WINDOW_MAX) return
+        val keep = window.keys
+            .sortedBy { pos -> minOf((pos - center).mod(total), (center - pos).mod(total)) }
+            .take(WINDOW_MAX)
+            .toSet()
+        window.keys.retainAll(keep)
+    }
+
+    /**
+     * Top up the window around [position]: peek [WINDOW_AHEAD] forward,
+     * and — only when a predecessor is missing — seed behind via one
+     * wrapped peek anchored [WINDOW_BEHIND] back. Peeked slides are also
+     * handed to Coil via [prefetch]; failures are swallowed, a window
+     * miss just falls back to the server on the next step.
+     */
+    private fun launchWindowFill(position: Long) {
         prefetchJob?.cancel()
         val bucket = _state.value.sizeBucket
         val gen = loadGen
+        val total = _state.value.slide?.total ?: 0L
         prefetchJob = viewModelScope.launch(io) {
-            when (val peek = api.peek(position, PEEK_N, bucket, albumId)) {
-                is ApiResult.Ok -> if (gen == loadGen) prefetch(peek.value.items, bucket)
+            when (val peek = api.peek(position, WINDOW_AHEAD, bucket, albumId)) {
+                is ApiResult.Ok -> if (gen == loadGen) {
+                    addToWindow(peek.value.items, peek.value.total, bucket)
+                    prefetch(peek.value.items, bucket)
+                }
                 else -> Unit // Swallowed: never blocks the current slide.
+            }
+            if (gen != loadGen || total <= 1L) return@launch
+            val behindCount = minOf(WINDOW_BEHIND.toLong(), total - 1).toInt()
+            val missingBehind = synchronized(window) {
+                (1..behindCount).any { (position - it.toLong()).mod(total) !in window }
+            }
+            if (!missingBehind) return@launch
+            // peek(anchor) returns the entries after anchor, so anchoring
+            // behindCount+1 back yields exactly the behindCount predecessors.
+            val anchor = (position - behindCount.toLong() - 1L).mod(total)
+            when (val peek = api.peek(anchor, behindCount, bucket, albumId)) {
+                is ApiResult.Ok -> if (gen == loadGen) {
+                    addToWindow(peek.value.items, peek.value.total, bucket)
+                    prefetch(peek.value.items, bucket)
+                }
+                else -> Unit
             }
         }
     }
@@ -444,7 +551,7 @@ class SlideshowViewModel(
         if (slide.total == 0L || !_state.value.playing || isVideoSlide(slide)) return
         advanceJob = viewModelScope.launch {
             delay(currentIntervalSecs * 1000L)
-            move { pos -> api.slideNext(pos, _state.value.sizeBucket, albumId) }
+            next() // Windowed: autoplay steps are usually local, like a manual FF.
         }
     }
 
@@ -481,6 +588,7 @@ class SlideshowViewModel(
                 is ApiResult.Ok -> {
                     if (gen != loadGen) return@launch
                     failures = 0
+                    rememberSlide(res.value)
                     _state.update { it.copy(slide = res.value, loading = true, reconnecting = false) }
                 }
                 is ApiResult.Http -> {
@@ -515,6 +623,7 @@ class SlideshowViewModel(
         }
         val gen = ++loadGen
         cancelInFlight()
+        clearWindow() // A broken slide may mean the order shifted; re-window from the server slide.
         _state.update { it.copy(notice = notice) }
         val backoffMs = if (consecutiveSkips <= 1) 0L else reconnectDelayMs(consecutiveSkips - 2)
         skipJob = viewModelScope.launch {
