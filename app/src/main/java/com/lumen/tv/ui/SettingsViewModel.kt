@@ -99,7 +99,7 @@ class SettingsViewModel(
         val url = _state.value.serverUrl.trim()
         val api = apiFor(url)
         if (api == null) {
-            _state.update { it.copy(error = "Enter a valid http:// or https:// address") }
+            _state.update { it.copy(error = LumenApi.serverAddressError(url)) }
             return
         }
         viewModelScope.launch {
@@ -166,7 +166,7 @@ class SettingsViewModel(
         val pendingUrl = _state.value.pendingMigrationUrl ?: return
         val api = migrationApiFor(pendingUrl)
         if (api == null) {
-            _state.update { it.copy(pendingMigrationUrl = null, error = "Enter a valid http:// or https:// address") }
+            _state.update { it.copy(pendingMigrationUrl = null, error = LumenApi.serverAddressError(pendingUrl)) }
             return
         }
         viewModelScope.launch {

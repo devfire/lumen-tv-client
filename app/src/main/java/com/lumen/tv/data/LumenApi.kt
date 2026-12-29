@@ -50,11 +50,9 @@ class ResponseTooLargeException(val maxBytes: Long) :
  * (`deny_unknown_fields` → 400).
  */
 class LumenApi(
-    baseUrl: HttpUrl,
+    val baseUrl: HttpUrl,
     private val client: OkHttpClient,
 ) {
-    val baseUrl: HttpUrl = baseUrl.normalizeBase()
-
     // --- pairing (unauthenticated) ---
 
     suspend fun startPair(): ApiResult<PairStart> =
@@ -232,17 +230,44 @@ class LumenApi(
 
     companion object {
         /**
-         * Normalize user-entered server URL: strip trailing `/`, require
-         * `http` or `https` scheme, reject empty host. Null when unusable.
+         * Normalize a user-entered server address to its origin, assuming `http://` when
+         * no scheme is typed. Null when unusable; [serverAddressError] says why.
          */
-        fun normalizeBaseUrl(raw: String): HttpUrl? {
-            val trimmed = raw.trim().trimEnd('/')
-            if (trimmed.isEmpty()) return null
-            val url = trimmed.toHttpUrlOrNull() ?: return null
-            if (url.scheme != "http" && url.scheme != "https") return null
-            if (url.host.isEmpty()) return null
-            return url
+        fun normalizeBaseUrl(raw: String): HttpUrl? =
+            if (serverAddressError(raw) == null) parseAddress(raw)?.toOrigin() else null
+
+        /** Why [raw] is not a usable server address, or null when it is one. */
+        fun serverAddressError(raw: String): String? {
+            val url = parseAddress(raw)
+                ?: return "Enter a valid address, e.g. 192.168.1.50:8080 or https://lumen.local"
+            return when {
+                url.username.isNotEmpty() || url.password.isNotEmpty() ->
+                    "Remove the username and password from the address"
+                url.pathSegments.any { it.isNotEmpty() } ->
+                    "Remove the path after the host and port: sub-paths are not supported"
+                url.query != null || url.fragment != null ->
+                    "Remove everything after ? or # from the address"
+                else -> null
+            }
         }
+
+        /** [url] reduced to scheme, host and port; null when it is not an HTTP(S) URL. */
+        fun originOf(url: String): HttpUrl? = url.toHttpUrlOrNull()?.toOrigin()
+
+        /** OkHttp only parses `http` and `https`, and never yields an empty host. */
+        private fun parseAddress(raw: String): HttpUrl? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            return (if ("://" in trimmed) trimmed else "http://$trimmed").toHttpUrlOrNull()
+        }
+
+        private fun HttpUrl.toOrigin(): HttpUrl = newBuilder()
+            .username("")
+            .password("")
+            .encodedPath("/")
+            .query(null)
+            .fragment(null)
+            .build()
 
         fun candidateUrl(host: String, port: Int): String {
             val unbracketed = host.trim().removePrefix("[").removeSuffix("]")
@@ -286,11 +311,6 @@ private fun ResponseBody.readBoundedUtf8(call: Call, maxBytes: Long): String {
     }
     val charset = contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
     return buffer.readString(charset)
-}
-
-private fun HttpUrl.normalizeBase(): HttpUrl {
-    val s = toString().trimEnd('/')
-    return s.toHttpUrlOrNull() ?: this
 }
 
 private inline fun <R> ApiResult<Pair<Int, String>>.flatMap(

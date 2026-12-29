@@ -1,6 +1,6 @@
 # Lumen TV Client
 
-Android TV app (`com.lumen.tv`, Kotlin/Jetpack Compose) for [lumen-tv](https://github.com/devfire/lumen-tv) — the server it pairs with. On first launch it discovers the server by mDNS (or enter its address manually, e.g. `http://192.168.1.50:8080`), then pairs via QR code.
+Android TV app (`com.lumen.tv`, Kotlin/Jetpack Compose) for [lumen-tv](https://github.com/devfire/lumen-tv) — the server it pairs with. On first launch it discovers the server by mDNS (or enter its address manually, e.g. `192.168.1.50:8080`; `http://` is assumed, and sub-paths are not supported), then pairs via QR code.
 
 ## Deploy to NVIDIA Shield
 

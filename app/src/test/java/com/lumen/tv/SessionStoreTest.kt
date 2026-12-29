@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
 import coil3.SingletonImageLoader
@@ -72,6 +73,16 @@ class SessionStoreTest {
         assertEquals("Den TV", snap.deviceName)
         assertEquals("tok-1", s.cachedToken)
         storeScope.cancel()
+    }
+
+    @Test
+    fun storedServerUrlIsMigratedToItsOrigin() = runTest {
+        val key = stringPreferencesKey("server_url")
+        val old = preferencesOf(key to "http://admin:hunter2@192.168.1.5:8080/lumen")
+        assertTrue(SessionStore.OriginOnlyServerUrl.shouldMigrate(old))
+        val migrated = SessionStore.OriginOnlyServerUrl.migrate(old)
+        assertEquals("http://192.168.1.5:8080/", migrated[key])
+        assertFalse(SessionStore.OriginOnlyServerUrl.shouldMigrate(migrated))
     }
 
     @Test

@@ -2,6 +2,7 @@ package com.lumen.tv.data
 
 import android.content.Context
 import android.util.Log
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
@@ -25,6 +26,7 @@ private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataS
     name = "lumen_session",
     // A damaged file would otherwise fail every launch; start over at server setup.
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+    produceMigrations = { listOf(SessionStore.OriginOnlyServerUrl) },
 )
 
 data class Session(
@@ -207,6 +209,27 @@ class SessionStore(
         val SizeBucket = stringPreferencesKey("size_bucket")
         val IntervalSecs = intPreferencesKey("interval_secs")
         val AlbumSort = stringPreferencesKey("album_sort")
+    }
+
+    companion object {
+        /**
+         * Older builds stored credentials and sub-paths as typed. Rewrite such a URL to its
+         * origin, which is all that requests ever used, before anything reads it.
+         */
+        internal val OriginOnlyServerUrl = object : DataMigration<Preferences> {
+            override suspend fun shouldMigrate(currentData: Preferences): Boolean {
+                val url = currentData[Keys.ServerUrl] ?: return false
+                return LumenApi.serverAddressError(url) != null && LumenApi.originOf(url) != null
+            }
+
+            override suspend fun migrate(currentData: Preferences): Preferences {
+                val prefs = currentData.toMutablePreferences()
+                prefs[Keys.ServerUrl] = LumenApi.originOf(prefs[Keys.ServerUrl]!!).toString()
+                return prefs
+            }
+
+            override suspend fun cleanUp() = Unit
+        }
     }
 }
 

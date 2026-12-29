@@ -385,6 +385,10 @@ class LumenApiTest {
         assertNull(LumenApi.normalizeBaseUrl("not a url"))
         assertNull(LumenApi.normalizeBaseUrl(""))
         assertEquals("http://h:8080/", LumenApi.normalizeBaseUrl("  http://h:8080  ")!!.toString())
+        assertEquals("http://192.168.1.50:8080/", LumenApi.normalizeBaseUrl("192.168.1.50:8080")!!.toString())
+        assertNull(LumenApi.normalizeBaseUrl("http://admin:hunter2@192.168.1.5:8080"))
+        assertNull(LumenApi.normalizeBaseUrl("http://host/lumen"))
+        assertNull(LumenApi.normalizeBaseUrl("host:8080?a=b"))
     }
 
     @Test
