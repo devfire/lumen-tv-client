@@ -204,9 +204,11 @@ fun SlideshowScreen(
     }
 
     val hasSlide = slide != null && (request != null || videoUrl != null)
-    LaunchedEffect(state.empty, hasSlide) {
+    // Nothing to show: a message and a way back replace the slide.
+    val blocked = state.empty || state.error != null
+    LaunchedEffect(blocked, hasSlide) {
         centerKeyTracker.reset()
-        val target = if (state.empty) emptyButtonFocus else rootFocus
+        val target = if (blocked) emptyButtonFocus else rootFocus
         try {
             target.requestFocus()
         } catch (_: IllegalStateException) {
@@ -277,14 +279,15 @@ fun SlideshowScreen(
                 }
             },
     ) {
-        if (state.empty) {
+        if (blocked) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(OverscanPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    if (albumId == null) "No photos yet — sync in admin UI" else "This album has no photos",
+                    state.error
+                        ?: if (albumId == null) "No photos yet — sync in admin UI" else "This album has no photos",
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Button(

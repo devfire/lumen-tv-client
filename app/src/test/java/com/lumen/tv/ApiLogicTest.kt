@@ -55,7 +55,7 @@ class ApiLogicTest {
         assertTrue(ApiResult.Http(ApiErrorCode.UpstreamError, 502).isTransient())
         assertTrue(ApiResult.Http(ApiErrorCode.RateLimited, 429).isTransient())
         assertTrue(ApiResult.Http(ApiErrorCode.SyncConflict, 409).isTransient())
-        assertTrue(ApiResult.Http(ApiErrorCode.Unknown("x"), 418).isTransient())
+        assertFalse(ApiResult.Http(ApiErrorCode.Unknown("x"), 418).isTransient())
         assertFalse(ApiResult.Http(ApiErrorCode.NeedsRelink, 409).isTransient())
         assertFalse(ApiResult.Http(ApiErrorCode.NotFound, 404).isTransient())
         assertFalse(ApiResult.Http(ApiErrorCode.Unauthorized, 401).isTransient())

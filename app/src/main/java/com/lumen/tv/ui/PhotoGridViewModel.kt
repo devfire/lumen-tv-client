@@ -112,8 +112,8 @@ class PhotoGridViewModel(
                         )
                     }
                 }
-                is ApiResult.Http -> {
-                    if (res.code is ApiErrorCode.Unauthorized) {
+                else -> {
+                    if (res is ApiResult.Http && res.code is ApiErrorCode.Unauthorized) {
                         signOut()
                         return
                     }
@@ -122,11 +122,8 @@ class PhotoGridViewModel(
                         return
                     }
                     _state.update { it.copy(loading = false, reconnecting = true) }
-                    delay(res.retryAfterSecs?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
-                }
-                is ApiResult.Network -> {
-                    _state.update { it.copy(loading = false, reconnecting = true) }
-                    delay(reconnectDelayMs(attempt++))
+                    val retryAfter = (res as? ApiResult.Http)?.retryAfterSecs
+                    delay(retryAfter?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
                 }
             }
         }

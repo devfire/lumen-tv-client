@@ -171,6 +171,26 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun rejectedFetchIsAnErrorButA404BeforeABlipStillRecovers() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"code":"not_found","message":""}}"""))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(slide(0))
+        viewModel.onImageHttpError(404)
+        advanceTimeBy(6_000)
+        assertFalse(viewModel.state.value.empty)
+        assertNull(viewModel.state.value.error)
+
+        server.enqueue(MockResponse().setResponseCode(403))
+        viewModel.onImageHttpError(404)
+        advanceTimeBy(60_000)
+        assertFalse(viewModel.state.value.empty)
+        assertEquals("Could not load photos — the server returned HTTP 403", viewModel.state.value.error)
+    }
+
+    @Test
     fun image409ShowsRelinkBannerAndSkipsWithoutDemotion() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val viewModel = startAt(0)

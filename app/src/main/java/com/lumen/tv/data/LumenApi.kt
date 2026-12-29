@@ -1,5 +1,6 @@
 package com.lumen.tv.data
 
+import android.util.Log
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -142,6 +143,7 @@ class LumenApi(
             is ApiResult.Ok -> ApiResult.Ok(raw.value.code to raw.value.body)
             is ApiResult.Http -> raw
             is ApiResult.Network -> raw
+            is ApiResult.Malformed -> raw
         }
     }
 
@@ -150,6 +152,7 @@ class LumenApi(
             is ApiResult.Ok -> res.value
             is ApiResult.Http -> return res
             is ApiResult.Network -> return res
+            is ApiResult.Malformed -> return res
         }
         if (!raw.isSuccessful) {
             return errorResult(raw.code, raw.retryAfter, raw.body)
@@ -157,10 +160,16 @@ class LumenApi(
         return try {
             ApiResult.Ok(LumenJson.decodeFromString<T>(raw.body))
         } catch (e: SerializationException) {
-            ApiResult.Http(ApiErrorCode.Unknown("decode_error"), raw.code)
+            malformed(req, e)
         } catch (e: IllegalArgumentException) {
-            ApiResult.Http(ApiErrorCode.Unknown("decode_error"), raw.code)
+            malformed(req, e)
         }
+    }
+
+    /** Logs the exception type only: decoder messages quote the body, which may hold a token. */
+    private fun malformed(req: Request, e: Exception): ApiResult<Nothing> {
+        Log.w("LumenApi", "Unreadable response from ${req.url.encodedPath}: ${e.javaClass.simpleName}")
+        return ApiResult.Malformed
     }
 
     private suspend fun executeRaw(req: Request, maxBytes: Long): ApiResult<RawResponse> {
@@ -290,4 +299,5 @@ private inline fun <R> ApiResult<Pair<Int, String>>.flatMap(
     is ApiResult.Ok -> f(value.first, value.second)
     is ApiResult.Http -> this
     is ApiResult.Network -> this
+    is ApiResult.Malformed -> this
 }

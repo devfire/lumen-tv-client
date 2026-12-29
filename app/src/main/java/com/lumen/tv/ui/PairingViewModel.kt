@@ -175,8 +175,8 @@ class PairingViewModel(
                     startTicker(start.expires_in)
                     runPollLoop(start.device_code, start.interval)
                 }
-                is ApiResult.Http -> {
-                    if (res.code is ApiErrorCode.RateLimited) {
+                is ApiResult.Http, ApiResult.Malformed -> {
+                    if (res is ApiResult.Http && res.code is ApiErrorCode.RateLimited) {
                         countdownThenRetry(res.retryAfterSecs ?: 60)
                     } else {
                         _state.update {
@@ -257,7 +257,9 @@ class PairingViewModel(
                         return fail("Pairing failed. Get a new code.", terminal = true)
                     }
                 }
-                is ApiResult.Network -> backOff()
+                // Bounded by the code's expiry. An unreadable approval is followed by
+                // NotFound, which tells the user how to clean up.
+                is ApiResult.Network, ApiResult.Malformed -> backOff()
             }
         }
     }

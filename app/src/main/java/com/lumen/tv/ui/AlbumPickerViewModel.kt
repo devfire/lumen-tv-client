@@ -115,8 +115,8 @@ class AlbumPickerViewModel(
                         }
                         return@launch
                     }
-                    is ApiResult.Http -> {
-                        if (res.code is ApiErrorCode.Unauthorized) {
+                    else -> {
+                        if (res is ApiResult.Http && res.code is ApiErrorCode.Unauthorized) {
                             withContext(io) { sessionStore.clearToken() }
                             onUnauthorized()
                             return@launch
@@ -133,11 +133,8 @@ class AlbumPickerViewModel(
                             return@launch
                         }
                         _state.update { it.copy(reconnecting = true) }
-                        delay(res.retryAfterSecs?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
-                    }
-                    is ApiResult.Network -> {
-                        _state.update { it.copy(reconnecting = true) }
-                        delay(reconnectDelayMs(attempt++))
+                        val retryAfter = (res as? ApiResult.Http)?.retryAfterSecs
+                        delay(retryAfter?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
                     }
                 }
             }

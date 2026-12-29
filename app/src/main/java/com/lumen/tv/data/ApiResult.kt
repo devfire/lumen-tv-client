@@ -72,11 +72,14 @@ sealed interface ApiResult<out T> {
     ) : ApiResult<Nothing>
 
     data class Network(val error: IOException) : ApiResult<Nothing>
+
+    /** A successful status with a body this client cannot read; asking again will not help. */
+    data object Malformed : ApiResult<Nothing>
 }
 
 /** True for errors that must never drop the slideshow (keep last image, retry). */
 fun ApiResult<*>.isTransient(): Boolean = when (this) {
-    is ApiResult.Ok -> false
+    is ApiResult.Ok, ApiResult.Malformed -> false
     is ApiResult.Network -> true
     is ApiResult.Http -> code is ApiErrorCode.RateLimited ||
         code is ApiErrorCode.Cancelled ||
@@ -84,6 +87,7 @@ fun ApiResult<*>.isTransient(): Boolean = when (this) {
         code is ApiErrorCode.SyncTokenRejected ||
         code is ApiErrorCode.SyncConflict ||
         code is ApiErrorCode.CacheLocked ||
-        code is ApiErrorCode.Unknown ||
-        (status in 500..599)
+        status == 408 ||
+        status == 429 ||
+        status in 500..599
 }

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import coil3.network.HttpException
 import com.lumen.tv.data.AccountStatus
+import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.MAX_PEEK_N
@@ -94,6 +95,8 @@ data class SlideshowUiState(
     val loading: Boolean = true,
     val reconnecting: Boolean = false,
     val empty: Boolean = false,
+    /** Why the server cannot be asked for slides; retrying by itself would not help. */
+    val error: String? = null,
     val relinkBanner: Boolean = false,
     val notice: String? = null,
     val playing: Boolean = true,
@@ -238,7 +241,6 @@ class SlideshowViewModel(
                             else api.slideNext(null, _state.value.sizeBucket, albumId)
                         },
                         gen = gen,
-                        allowRefetch = true,
                     )
                     return@launch
                 }
@@ -248,7 +250,6 @@ class SlideshowViewModel(
                 fetch(
                     apiCall = { api.slideNext(beforeLanding, _state.value.sizeBucket, albumId) },
                     gen = gen,
-                    allowRefetch = true,
                 )
                 // Loop: consume any steps pressed while this fetch was in flight.
             }
@@ -428,110 +429,79 @@ class SlideshowViewModel(
                     fetch(
                         apiCall = { api.slideNext(resumeFrom, _state.value.sizeBucket, albumId) },
                         gen = ++loadGen,
-                        allowRefetch = true,
                     )
                     return
                 }
-                is ApiResult.Http -> {
-                    if (me.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
+                else -> {
+                    if (me is ApiResult.Http && me.code is ApiErrorCode.Unauthorized) {
                         signOut()
                         return
                     }
                     if (!me.isTransient()) {
-                        _state.update { it.copy(loading = false, empty = true) }
+                        showError(me)
                         return
                     }
                     _state.update { it.copy(reconnecting = true, loading = false) }
-                    delay(retryAfterOrBackoff(me.retryAfterSecs, attempt++))
-                }
-                is ApiResult.Network -> {
-                    _state.update { it.copy(reconnecting = true, loading = false) }
-                    delay(retryAfterOrBackoff(null, attempt++))
+                    delay(retryAfterOrBackoff((me as? ApiResult.Http)?.retryAfterSecs, attempt++))
                 }
             }
         }
     }
 
-    private suspend fun fetch(
-        apiCall: suspend () -> ApiResult<Slide>,
-        gen: Int,
-        allowRefetch: Boolean,
-    ) {
+    private suspend fun fetch(apiCall: suspend () -> ApiResult<Slide>, gen: Int) {
         _state.update { it.copy(loading = it.slide == null) }
+        var call = apiCall
+        var restarted = false
         var attempt = 0
-        var refetchLeft = if (allowRefetch) 1 else 0
         while (gen == loadGen) {
-            when (val res = withContext(io) { apiCall() }) {
-                is ApiResult.Ok -> {
-                    if (gen != loadGen) return
-                    failures = 0
-                    rememberSlide(res.value)
-                    _state.update {
-                        it.copy(
-                            slide = res.value,
-                            loading = true, // Image still rendering; timer starts onSuccess.
-                            reconnecting = false,
-                            empty = res.value.total == 0L,
-                        )
-                    }
+            val res = withContext(io) { call() }
+            if (gen != loadGen) return
+            if (res is ApiResult.Ok) {
+                failures = 0
+                rememberSlide(res.value)
+                _state.update {
+                    it.copy(
+                        slide = res.value,
+                        loading = true, // Image still rendering; timer starts onSuccess.
+                        reconnecting = false,
+                        empty = res.value.total == 0L,
+                        error = null,
+                    )
+                }
+                return
+            }
+            if (res is ApiResult.Http && res.code is ApiErrorCode.Unauthorized) {
+                signOut()
+                return
+            }
+            if (res is ApiResult.Http && res.code is ApiErrorCode.NotFound) {
+                if (restarted) {
+                    // The server answers 404 for a library or album with nothing to show.
+                    _state.update { it.copy(loading = false, reconnecting = false, empty = true, error = null) }
                     return
                 }
-                is ApiResult.Http -> {
-                    if (res.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
-                        signOut()
-                        return
-                    }
-                    if (res.code is com.lumen.tv.data.ApiErrorCode.NotFound && refetchLeft > 0) {
-                        refetchLeft--
-                        // Order shifts as syncs add/remove photos; restart once.
-                        when (val retry = withContext(io) { api.slideNext(null, _state.value.sizeBucket, albumId) }) {
-                            is ApiResult.Ok -> {
-                                if (gen != loadGen) return
-                                failures = 0
-                                rememberSlide(retry.value)
-                                _state.update {
-                                    it.copy(slide = retry.value, loading = true, reconnecting = false)
-                                }
-                                return
-                            }
-                            // A transient refetch failure is not an empty library:
-                            // fall through to the reconnect loop below.
-                            is ApiResult.Network -> {
-                                _state.update { it.copy(reconnecting = true, loading = false) }
-                                delay(retryAfterOrBackoff(null, attempt++))
-                                continue
-                            }
-                            is ApiResult.Http -> {
-                                if (retry.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) {
-                                    signOut()
-                                    return
-                                }
-                                if (retry.isTransient() || retry.code is com.lumen.tv.data.ApiErrorCode.RateLimited) {
-                                    _state.update { it.copy(reconnecting = true, loading = false) }
-                                    delay(retryAfterOrBackoff(retry.retryAfterSecs, attempt++))
-                                    continue
-                                }
-                                _state.update { it.copy(loading = false, empty = true) }
-                                return
-                            }
-                        }
-                    }
-                    if (res.code is com.lumen.tv.data.ApiErrorCode.RateLimited) {
-                        _state.update { it.copy(reconnecting = true, loading = false) }
-                        delay((res.retryAfterSecs ?: 5).coerceAtLeast(1) * 1000)
-                    } else if (!res.isTransient()) {
-                        _state.update { it.copy(loading = false, empty = true) }
-                        return
-                    } else {
-                        _state.update { it.copy(reconnecting = true, loading = false) }
-                        delay(retryAfterOrBackoff(res.retryAfterSecs, attempt++))
-                    }
-                }
-                is ApiResult.Network -> {
-                    _state.update { it.copy(reconnecting = true, loading = false) }
-                    delay(retryAfterOrBackoff(null, attempt++))
-                }
+                // Order shifts as syncs add/remove photos; restart once.
+                restarted = true
+                call = { api.slideNext(null, _state.value.sizeBucket, albumId) }
+                continue
             }
+            if (!res.isTransient()) {
+                showError(res)
+                return
+            }
+            _state.update { it.copy(reconnecting = true, loading = false) }
+            delay(retryAfterOrBackoff((res as? ApiResult.Http)?.retryAfterSecs, attempt++))
+        }
+    }
+
+    private fun showError(failure: ApiResult<*>) {
+        val cause = if (failure is ApiResult.Http) {
+            "the server returned HTTP ${failure.status}"
+        } else {
+            "unexpected response from the server"
+        }
+        _state.update {
+            it.copy(loading = false, reconnecting = false, empty = false, error = "Could not load photos — $cause")
         }
     }
 
@@ -552,7 +522,7 @@ class SlideshowViewModel(
         failures = 0
         rememberSlide(slide)
         _state.update {
-            it.copy(slide = slide, loading = true, reconnecting = false, empty = false)
+            it.copy(slide = slide, loading = true, reconnecting = false, empty = false, error = null)
         }
         return true
     }
@@ -726,12 +696,12 @@ class SlideshowViewModel(
                     if (gen != loadGen) return@launch
                     failures = 0
                     rememberSlide(res.value)
-                    _state.update { it.copy(slide = res.value, loading = true, reconnecting = false) }
+                    _state.update { it.copy(slide = res.value, loading = true, reconnecting = false, error = null) }
                 }
                 is ApiResult.Http -> {
-                    if (res.code is com.lumen.tv.data.ApiErrorCode.Unauthorized) signOut() else retrySameImage()
+                    if (res.code is ApiErrorCode.Unauthorized) signOut() else retrySameImage()
                 }
-                is ApiResult.Network -> retrySameImage()
+                is ApiResult.Network, ApiResult.Malformed -> retrySameImage()
             }
         }
     }
@@ -774,7 +744,6 @@ class SlideshowViewModel(
             fetch(
                 apiCall = { api.slideNext(_state.value.slide?.position, _state.value.sizeBucket, albumId) },
                 gen = gen,
-                allowRefetch = true,
             )
         }
     }
