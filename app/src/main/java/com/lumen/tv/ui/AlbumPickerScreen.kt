@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
@@ -29,6 +30,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
@@ -44,7 +46,10 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
     val state by vm.state.collectAsState()
     val firstFocus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) { vm.start() }
+    LifecycleResumeEffect(vm) {
+        vm.refresh()
+        onPauseOrDispose {}
+    }
     LaunchedEffect(state.loading) {
         if (!state.loading) {
             try {
@@ -81,10 +86,9 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
             state.error != null -> {
                 Text(state.error!!, color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = vm::retry, modifier = Modifier.focusRequester(firstFocus)) { Text("Retry") }
+                Button(onClick = vm::refresh, modifier = Modifier.focusRequester(firstFocus)) { Text("Retry") }
             }
-            state.loading -> Text("Loading albums…")
-            state.reconnecting && state.albums.isEmpty() -> Text("Reconnecting…")
+            state.loading -> Text(if (state.reconnecting) "Reconnecting…" else "Loading albums…")
             else -> {
                 if (state.reconnecting) Text("Reconnecting…")
                 val sortedAlbums = remember(state.albums, state.sort) { sortAlbums(state.albums, state.sort) }
@@ -114,9 +118,11 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                             onClick = { vm.pick(album.id, album.displayTitle) },
                         )
                     }
-                }
-                if (state.albums.isEmpty()) {
-                    Text("No albums yet — “All photos” plays the whole library.")
+                    if (sortedAlbums.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text("No albums yet — “All photos” plays the whole library.")
+                        }
+                    }
                 }
             }
         }

@@ -13,6 +13,7 @@ import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.isTransient
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withContext
 
 data class AlbumPickerUiState(
     val albums: List<Album> = emptyList(),
+    /** No list to show yet; stays false while a shown list is refreshed. */
     val loading: Boolean = true,
     val reconnecting: Boolean = false,
     val error: String? = null,
@@ -78,15 +80,7 @@ class AlbumPickerViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(AlbumPickerUiState())
     val state: StateFlow<AlbumPickerUiState> = _state.asStateFlow()
-    private var started = false
-
-    fun start() {
-        if (started) return
-        started = true
-        load()
-    }
-
-    fun retry() = load()
+    private var loadJob: Job? = null
 
     /** Advance Title → Oldest → Newest → Title and persist the choice. */
     fun cycleSort() {
@@ -102,10 +96,16 @@ class AlbumPickerViewModel(
         }
     }
 
-    private fun load() {
-        viewModelScope.launch {
-            val persisted = withContext(io) { sessionStore.session.first() }
-            _state.update { it.copy(sort = AlbumSort.fromWire(persisted.albumSort)) }
+    /** Fetch the albums: on every screen resume and on Retry. One load runs at a time. */
+    fun refresh() {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch {
+            // Retry after an error has no list to keep on screen.
+            _state.update { it.copy(loading = it.loading || it.error != null, error = null) }
+            if (_state.value.loading) {
+                val persisted = withContext(io) { sessionStore.session.first() }
+                _state.update { it.copy(sort = AlbumSort.fromWire(persisted.albumSort)) }
+            }
             var attempt = 0
             while (true) {
                 when (val res = withContext(io) { api.albums() }) {
@@ -122,14 +122,21 @@ class AlbumPickerViewModel(
                             return@launch
                         }
                         if (!res.isTransient()) {
-                            _state.update { it.copy(loading = false, error = "Could not load albums") }
+                            // A failed refresh leaves the list already on screen.
+                            _state.update {
+                                it.copy(
+                                    loading = false,
+                                    reconnecting = false,
+                                    error = if (it.loading) "Could not load albums" else null,
+                                )
+                            }
                             return@launch
                         }
-                        _state.update { it.copy(loading = false, reconnecting = true) }
+                        _state.update { it.copy(reconnecting = true) }
                         delay(res.retryAfterSecs?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
                     }
                     is ApiResult.Network -> {
-                        _state.update { it.copy(loading = false, reconnecting = true) }
+                        _state.update { it.copy(reconnecting = true) }
                         delay(reconnectDelayMs(attempt++))
                     }
                 }

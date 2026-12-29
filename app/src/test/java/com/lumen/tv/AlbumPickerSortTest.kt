@@ -136,7 +136,7 @@ class AlbumPickerSortViewModelTest {
             store,
             io = Dispatchers.Main,
         )
-        vm.start()
+        vm.refresh()
         runCurrent()
 
         assertEquals(AlbumSort.CreatedDesc, vm.state.value.sort)
@@ -149,5 +149,25 @@ class AlbumPickerSortViewModelTest {
         runCurrent()
         assertEquals(AlbumSort.Title, vm.state.value.sort)
         assertEquals("Title", store.session.first().albumSort)
+    }
+
+    @Test
+    fun refreshPicksUpNewAlbumsAndKeepsThemWhenALaterOneFails() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(MockResponse().setBody("""{"albums":[]}"""))
+        enqueueAlbums()
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"code":"forbidden"}}"""))
+        val vm = AlbumPickerViewModel(
+            LumenApi(server.url("/"), directOkHttpClient()),
+            store,
+            io = Dispatchers.Main,
+        )
+        repeat(3) {
+            vm.refresh()
+            runCurrent()
+        }
+
+        assertEquals(listOf(2L, 1L), vm.state.value.albums.map { it.id })
+        assertEquals(null, vm.state.value.error)
     }
 }
