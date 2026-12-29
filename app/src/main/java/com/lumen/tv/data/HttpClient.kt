@@ -45,11 +45,12 @@ class HttpClient(
 
     /**
      * Derived [OkHttpClient] (sharing connection pool, dispatcher, and the
-     * same-origin auth interceptor) with no read timeout for long-lived video
-     * streams and slow seeks.
+     * same-origin auth interceptor) with a longer read timeout for slow video
+     * starts and seeks. It applies per read, so it does not limit stream length,
+     * but a connection that goes silent still fails and gets retried.
      */
     val videoClient: OkHttpClient = client.newBuilder()
-        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
     /**

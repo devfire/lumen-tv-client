@@ -39,6 +39,13 @@ private val MOVIE_AUDIO = AudioAttributes.Builder()
     .build()
 
 /**
+ * Buffering with no new data for this long is a playback error (Media3 waits 10
+ * minutes by default). Longer than the video client's read timeout, so that the
+ * player can first reconnect and carry on from where it was.
+ */
+private const val STUCK_BUFFERING_TIMEOUT_MS = 90_000
+
+/**
  * One video slide. The player exists only while the activity is started:
  * Home stops the activity without disposing the composition, so releasing on
  * stop is what ends audio, streaming and decoding. Coming back resumes at the
@@ -76,6 +83,7 @@ internal fun VideoSlide(
         val started = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(videoDataSourceFactory))
             .setAudioAttributes(MOVIE_AUDIO, /* handleAudioFocus = */ true)
+            .setStuckBufferingDetectionTimeoutMs(STUCK_BUFFERING_TIMEOUT_MS)
             .build()
         var readyNotified = false
         val listener = object : Player.Listener {

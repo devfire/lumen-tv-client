@@ -455,7 +455,7 @@ class LumenApiTest {
     }
 
     @Test
-    fun videoClientClearsReadTimeoutAndKeepsSameOriginAuth() {
+    fun videoClientAllowsSlowReadsAndKeepsSameOriginAuth() {
         val otherServer = MockWebServer()
         otherServer.start()
         try {
@@ -464,7 +464,7 @@ class LumenApiTest {
                 serverOriginSnapshot = { server.url("/") },
             )
             assertEquals(30_000, http.client.readTimeoutMillis)
-            assertEquals(0, http.videoClient.readTimeoutMillis)
+            assertEquals(60_000, http.videoClient.readTimeoutMillis)
             assertEquals(http.client.interceptors.size, http.videoClient.interceptors.size)
 
             server.enqueue(MockResponse().setResponseCode(200))

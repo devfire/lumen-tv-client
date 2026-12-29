@@ -29,7 +29,7 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
         )
     }
 
-    /** Authenticated streaming data source for ExoPlayer video playback (no read timeout). */
+    /** Authenticated streaming data source for ExoPlayer video playback. */
     @get:androidx.annotation.OptIn(UnstableApi::class)
     val videoDataSourceFactory: OkHttpDataSource.Factory by lazy {
         OkHttpDataSource.Factory(sharedHttp.videoClient)
