@@ -10,6 +10,7 @@ import coil3.request.ErrorResult
 import com.lumen.tv.data.ImageRequests
 import com.lumen.tv.ui.PhotoSlide
 import java.io.IOException
+import java.time.Duration
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -42,11 +43,15 @@ class PhotoSlideRetryTest {
         activity.setContent {
             PhotoSlide(request, nonce.intValue, loader, onSuccess = {}, onError = {})
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        // idleFor (as in GridFocusTest): bare idle() does not advance the
+        // frame-delayed recomposition when earlier tests have posted tasks
+        // to the shared Robolectric looper.
+        fun idle() = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        idle()
         assertEquals(1, loads)
 
         nonce.intValue = 1
-        shadowOf(Looper.getMainLooper()).idle()
+        idle()
         assertEquals(2, loads)
     }
 }

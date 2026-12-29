@@ -11,6 +11,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil3.ImageLoader
 import com.lumen.tv.ui.VideoSlide
+import java.time.Duration
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,8 +44,10 @@ class VideoSlideLifecycleTest {
                 onFocusLost = {},
             )
         }
+        // Same idleFor pattern as PhotoSlideRetryTest/GridFocusTest: bare
+        // idle() misses frame-delayed recomposition in the shared sandbox.
         fun player(): ExoPlayer {
-            shadowOf(Looper.getMainLooper()).idle()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
             return activity.window.decorView.findPlayerView()!!.player as ExoPlayer
         }
         val first = player()

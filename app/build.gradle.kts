@@ -52,7 +52,14 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            // Attach the release signing config only when a keystore is
+            // present locally. Attaching an empty config makes AGP fail
+            // validateSigningRelease ("Keystore file not set") in CI,
+            // where keystore/ is git-ignored and absent — the build then
+            // produces an unsigned release APK instead of failing.
+            if (keystoreProperties.containsKey("storeFile")) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -90,6 +97,15 @@ android {
         unitTests {
             isIncludeAndroidResources = true
         }
+    }
+    // One JVM per test class: Robolectric reuses the sdk-36 sandbox for the
+    // whole JVM, and Compose's AndroidUiDispatcher singleton keeps the
+    // first composition's activity, so later Compose tests in the same JVM
+    // never recompose ( PhotoSlideRetryTest / VideoSlideLifecycleTest
+    // failed only in full-suite runs, never alone). Fresh JVM per class
+    // removes the shared state.
+    tasks.withType<Test> {
+        forkEvery = 1
     }
 }
 
