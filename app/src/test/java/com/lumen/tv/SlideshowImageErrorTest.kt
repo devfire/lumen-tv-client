@@ -128,12 +128,13 @@ class SlideshowImageErrorTest {
             .setBody("""{"total":$total,"items":[$items]}""")
     }
 
-    private fun vm(albumId: Long? = null): SlideshowViewModel {
+    private fun vm(albumId: Long? = null, startPosition: Long? = null): SlideshowViewModel {
         val api = LumenApi(server.url("/"), directOkHttpClient())
         return SlideshowViewModel(
             api,
             store,
             albumId = albumId,
+            startPosition = startPosition,
             io = Dispatchers.Main,
             onUnauthorized = { unauthorized = true },
         )
@@ -677,6 +678,26 @@ class SlideshowImageErrorTest {
 
         // Every step above was served from the local window.
         assertEquals(requestsAfterFill, server.requestCount)
+    }
+
+    @Test
+    fun pressBeforeFirstSlideStepsFromThePickedPhoto() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(slide(3))
+        server.enqueue(slide(4))
+        val viewModel = vm(startPosition = 3)
+
+        viewModel.start()
+        viewModel.next() // Nothing is loaded yet.
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(4L, viewModel.state.value.slide!!.position)
+        server.takeRequest() // me
+        assertTrue(server.takeRequest().path!!.contains("position=2")) // opens on the picked photo
+        assertTrue(server.takeRequest().path!!.contains("position=3")) // then steps right from it
     }
 
     @Test

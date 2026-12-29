@@ -143,6 +143,8 @@ class SlideshowViewModel(
 
     /** Steps queued while a server jump is in flight; consumed as one landing jump, never per-press fetches. */
     private var pendingDelta = 0L
+    /** True until [enter] resolves; steps pressed meanwhile are queued so they cannot replace the opening slide. */
+    private var entering = true
     private var loadGen = 0
     private var failures = 0
     private var consecutiveSkips = 0
@@ -169,6 +171,9 @@ class SlideshowViewModel(
             }
             observeSettings()
             enter(session.position)
+            entering = false
+            // Queued presses step from the opening slide; without one there is nothing to step from.
+            if (_state.value.slide == null) resetPendingNav() else if (pendingDelta != 0L) launchJump()
         }
     }
 
@@ -194,7 +199,8 @@ class SlideshowViewModel(
             return
         }
         pendingDelta += delta
-        if (jumpJob?.isActive == true) return // The running jump loop consumes pendingDelta.
+        // Both the initial load and a running jump loop consume pendingDelta when they get there.
+        if (entering || jumpJob?.isActive == true) return
         launchJump()
     }
 
@@ -608,6 +614,7 @@ class SlideshowViewModel(
 
     private fun scheduleAdvance() {
         advanceJob?.cancel()
+        if (jumpJob?.isActive == true) return // The slide is being replaced; its countdown must not override the jump.
         val slide = _state.value.slide ?: return
         if (slide.total == 0L || !_state.value.playing || isVideoSlide(slide)) return
         advanceJob = viewModelScope.launch {
