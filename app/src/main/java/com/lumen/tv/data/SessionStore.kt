@@ -17,7 +17,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -34,8 +36,6 @@ data class Session(
     val deviceToken: String? = null,
     val deviceId: Long? = null,
     val deviceName: String? = null,
-    /** Null/0 → start from beginning; else resume from `position - 1`. */
-    val position: Long? = null,
     /** Last album picked on the picker; null = whole library. Highlight only — route carries the pick. */
     val albumId: Long? = null,
     val sizeBucket: String = DEFAULT_SIZE,
@@ -46,6 +46,12 @@ data class Session(
     /** Keeps the bearer token out of logs and crash reports. */
     override fun toString(): String = "Session(deviceId=$deviceId, paired=${deviceToken != null})"
 }
+
+/** Playback settings, exposed without credentials so observers never trigger a token decrypt. */
+data class SessionSettings(
+    val sizeBucket: String = DEFAULT_SIZE,
+    val intervalSecs: Int = 5,
+)
 
 /**
  * Preferences DataStore `lumen_session` (excluded from cloud backup and device transfer).
@@ -80,20 +86,41 @@ class SessionStore(
             deviceToken = token,
             deviceId = p[Keys.DeviceId],
             deviceName = p[Keys.DeviceName],
-            position = p[Keys.Position],
             albumId = p[Keys.AlbumId],
             sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
             intervalSecs = p[Keys.IntervalSecs] ?: 5,
             albumSort = p[Keys.AlbumSort] ?: "Title",
         )
     }
+        .distinctUntilChanged()
+        .flowOn(io)
+
+    val settings: Flow<SessionSettings> = store.data.map { p ->
+        SessionSettings(
+            sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
+            intervalSecs = (p[Keys.IntervalSecs] ?: 5).coerceIn(5, 120),
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(io)
+
+    /** Decrypted token for [lastCiphertext]; a Keystore decrypt runs once per stored ciphertext. */
+    private val tokenLock = Any()
+    private var lastCiphertext: String? = null
+    private var lastDecryption: Decryption? = null
 
     /**
      * A readable token is also published to [cachedToken], so [session] never reports a
      * token that the auth interceptor doesn't send (the resulting 401 would sign out).
      */
-    private fun readToken(encrypted: String): Decryption =
-        tokenCrypto.decrypt(encrypted).also { if (it is Decryption.Ok) cachedToken = it.token }
+    private fun readToken(encrypted: String): Decryption = synchronized(tokenLock) {
+        if (lastCiphertext == encrypted) return@synchronized lastDecryption!!
+        tokenCrypto.decrypt(encrypted).also {
+            lastCiphertext = encrypted
+            lastDecryption = it
+            if (it is Decryption.Ok) cachedToken = it.token
+        }
+    }
 
     /**
      * Load persisted token and server origin into memory; call once at startup.
@@ -160,19 +187,19 @@ class SessionStore(
             it[Keys.DeviceName] = deviceName
         }
         cachedToken = token
+        synchronized(tokenLock) {
+            lastCiphertext = encrypted
+            lastDecryption = Decryption.Ok(token)
+        }
     }
 
-    suspend fun setPosition(position: Long) {
-        store.edit { it[Keys.Position] = position }
-    }
     suspend fun setIntervalSecs(secs: Int) {
         store.edit { it[Keys.IntervalSecs] = secs.coerceIn(5, 120) }
     }
 
-    /** Record the pick; a different album invalidates the stored whole-order position. */
+    /** Record the pick. */
     suspend fun setAlbumId(albumId: Long?) {
         store.edit {
-            if (it[Keys.AlbumId] != albumId) it.remove(Keys.Position)
             if (albumId == null) it.remove(Keys.AlbumId) else it[Keys.AlbumId] = albumId
         }
     }
@@ -195,6 +222,10 @@ class SessionStore(
             it.remove(Keys.DeviceName)
         }
         cachedToken = null
+        synchronized(tokenLock) {
+            lastCiphertext = null
+            lastDecryption = null
+        }
         clearImageCache()
     }
 
@@ -204,7 +235,6 @@ class SessionStore(
         val EncryptedDeviceToken = stringPreferencesKey("device_token_enc")
         val DeviceId = longPreferencesKey("device_id")
         val DeviceName = stringPreferencesKey("device_name")
-        val Position = longPreferencesKey("position")
         val AlbumId = longPreferencesKey("album_id")
         val SizeBucket = stringPreferencesKey("size_bucket")
         val IntervalSecs = intPreferencesKey("interval_secs")

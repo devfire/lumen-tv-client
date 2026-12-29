@@ -576,7 +576,6 @@ class SlideshowImageErrorTest {
         val requestsAfterReady = server.requestCount
 
         assertFalse(viewModel.state.value.loading)
-        assertEquals(2L, store.session.first().position)
 
         // Interval timer and settings changes must not advance or refetch a video.
         advanceTimeBy(120_000)

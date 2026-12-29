@@ -31,9 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -132,7 +130,7 @@ class SlideshowViewModel(
     private val api: LumenApi,
     private val sessionStore: SessionStore,
     private val albumId: Long? = null,
-    /** When set, open on this slideshow position instead of the stored resume point. */
+    /** When set, open on this slideshow position instead of the first photo. */
     private val startPosition: Long? = null,
     private val prefetch: (List<PeekEntry>) -> Unit = {},
     private val cancelPrefetch: (Set<Long>) -> Unit = { _ -> },
@@ -192,7 +190,7 @@ class SlideshowViewModel(
                 it.copy(sizeBucket = capBucket(session.sizeBucket), playing = true)
             }
             observeSettings()
-            enter(session.position)
+            enter()
             entering = false
             // Queued presses step from the opening slide; without one there is nothing to step from.
             if (_state.value.slide == null) resetPendingNav() else if (pendingDelta != 0L) launchJump()
@@ -301,14 +299,14 @@ class SlideshowViewModel(
         advanceJob?.cancel()
     }
 
-    /** Coil `onSuccess`: persist, warm the TV-local cache, start countdown. */
+    /** Coil `onSuccess`: warm the TV-local cache, start countdown. */
     fun onImageRendered() {
         val slide = _state.value.slide ?: return
         markSlideReady(slide)
         scheduleAdvance()
     }
 
-    /** ExoPlayer `STATE_READY`: persist and prefetch without starting a photo timer. */
+    /** ExoPlayer `STATE_READY`: prefetch without starting a photo timer. */
     fun onVideoReady() {
         val slide = _state.value.slide ?: return
         videoEnded = false
@@ -329,7 +327,6 @@ class SlideshowViewModel(
 
     private fun markSlideReady(slide: Slide) {
         awaitingRender = false
-        viewModelScope.launch(io) { sessionStore.setPosition(slide.position) }
         failures = 0
         consecutiveSkips = 0
         itemRetries = 0
@@ -398,10 +395,10 @@ class SlideshowViewModel(
         // Compared with the stored value, not the shown one, which a decode failure may have demoted.
         var storedBucket = _state.value.sizeBucket
         viewModelScope.launch {
-            sessionStore.session
-                .map { it.sizeBucket to it.intervalSecs.coerceIn(5, 120) }
-                .distinctUntilChanged()
-                .collect { (bucket, interval) ->
+            sessionStore.settings
+                .collect { settings ->
+                    val bucket = settings.sizeBucket
+                    val interval = settings.intervalSecs
                     val effective = capBucket(bucket)
                     val sizeChanged = effective != storedBucket && effective != _state.value.sizeBucket
                     storedBucket = effective
@@ -421,7 +418,7 @@ class SlideshowViewModel(
         }
     }
 
-    private suspend fun enter(storedPosition: Long?) {
+    private suspend fun enter() {
         var attempt = 0
         while (true) {
             when (val me = withContext(io) { api.me() }) {
@@ -433,13 +430,10 @@ class SlideshowViewModel(
                     _state.update { it.copy(relinkBanner = me.value.accounts.anyNeedsRelink()) }
                     // `next` returns the slide after `position`, so aim one back;
                     // null (or 0) starts from the first photo.
-                    val resumeFrom = when {
-                        startPosition != null -> if (startPosition == 0L) null else startPosition - 1
-                        storedPosition == null || storedPosition == 0L -> null
-                        else -> storedPosition - 1
-                    }
+                    val startFrom =
+                        if (startPosition == null || startPosition == 0L) null else startPosition - 1
                     fetch(
-                        apiCall = { api.slideNext(resumeFrom, _state.value.sizeBucket, albumId) },
+                        apiCall = { api.slideNext(startFrom, _state.value.sizeBucket, albumId) },
                         gen = ++loadGen,
                     )
                     return

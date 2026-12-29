@@ -19,6 +19,7 @@ import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.TokenCrypto
 import java.io.File
 import java.security.ProviderException
+import javax.crypto.KeyGenerator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -233,6 +234,35 @@ class SessionStoreTest {
     }
 
     @Test
+    fun tokenDecryptsOnceAcrossSessionEmissions() = runTest {
+        val file = File(tmp.root, "decrypt-once-${System.nanoTime()}.preferences_pb")
+        val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val base = testTokenCrypto(key)
+        var decrypts = 0
+        val counting = object : TokenCrypto {
+            override fun encrypt(plaintext: String) = base.encrypt(plaintext)
+            override fun decrypt(ciphertext: String): Decryption {
+                decrypts++
+                return base.decrypt(ciphertext)
+            }
+        }
+        store(file, base).setPairing("tok-once", 1L, "n")
+        storeScope.cancel()
+
+        val s = store(file, counting)
+        s.refreshCache()
+        repeat(5) { s.session.first() }
+        s.setIntervalSecs(15)
+        s.session.first()
+        s.setSizeBucket("720p")
+        s.session.first()
+        s.settings.first()
+        assertEquals("tok-once", s.session.first().deviceToken)
+        assertEquals(1, decrypts)
+        storeScope.cancel()
+    }
+
+    @Test
     fun manifestDisablesAllowBackup() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val flags = context.applicationInfo.flags
@@ -261,9 +291,6 @@ class SessionStoreTest {
         assertEquals(DEFAULT_SIZE, s.session.first().sizeBucket)
         s.setSizeBucket("4k")
         assertEquals("4k", s.session.first().sizeBucket)
-
-        s.setPosition(41)
-        assertEquals(41L, s.session.first().position)
 
         s.setPairing("t", 1, "n")
         s.clearToken()
