@@ -6,7 +6,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -47,8 +46,12 @@ import com.lumen.tv.data.SlideItem
 import com.lumen.tv.data.captureTime
 import com.lumen.tv.data.mediaKind
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 private val DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
+
+/** How often to ask whether the account behind the relink banner has been relinked. */
+private const val RELINK_CHECK_MS = 60_000L
 
 /** TVs crop ~5% at the edges (overscan); 48dp keeps overlays in the safe area. */
 private val OverscanPadding = 48.dp
@@ -136,7 +139,6 @@ fun SlideshowScreen(
     val view = LocalView.current
     val rootFocus = remember { FocusRequester() }
     val emptyButtonFocus = remember { FocusRequester() }
-    val noticeButtonFocus = remember { FocusRequester() }
     val centerKeyTracker = remember { CenterKeyTracker() }
     val config = LocalConfiguration.current
     val density = LocalDensity.current
@@ -177,6 +179,14 @@ fun SlideshowScreen(
         vm.start()
     }
 
+    // Polls from the screen: a paused or single-item slideshow renders nothing new to hang this on.
+    LaunchedEffect(state.relinkBanner) {
+        while (state.relinkBanner) {
+            delay(RELINK_CHECK_MS)
+            vm.refreshRelinkBanner()
+        }
+    }
+
     val slide = state.slide
     val videoUrl = remember(slide?.item?.id, slide?.item?.kind, slide?.item?.video_url, api) {
         resolveVideoUrl(slide?.item, api)
@@ -194,13 +204,9 @@ fun SlideshowScreen(
     }
 
     val hasSlide = slide != null && (request != null || videoUrl != null)
-    LaunchedEffect(state.empty, state.notice != null, hasSlide) {
+    LaunchedEffect(state.empty, hasSlide) {
         centerKeyTracker.reset()
-        val target = when {
-            state.empty -> emptyButtonFocus
-            hasSlide && state.notice != null -> noticeButtonFocus
-            else -> rootFocus
-        }
+        val target = if (state.empty) emptyButtonFocus else rootFocus
         try {
             target.requestFocus()
         } catch (_: IllegalStateException) {
@@ -331,20 +337,7 @@ fun SlideshowScreen(
                     if (state.relinkBanner) {
                         Text("Account needs relink — open server admin page")
                     }
-                    state.notice?.let { noticeText ->
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(noticeText)
-                            Button(
-                                onClick = vm::dismissNotice,
-                                modifier = Modifier.focusRequester(noticeButtonFocus),
-                            ) {
-                                Text("OK")
-                            }
-                        }
-                    }
+                    state.notice?.let { Text(it) }
                 }
             }
             if (state.reconnecting || !state.playing) {

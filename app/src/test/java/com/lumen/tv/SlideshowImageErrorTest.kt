@@ -189,6 +189,21 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun skipNoticeAndRelinkBannerClearThemselves() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+        server.enqueue(slide(1))
+        viewModel.onImageHttpError(409)
+        runCurrent()
+        advanceTimeBy(5_001)
+        assertNull(viewModel.state.value.notice)
+
+        server.enqueue(me()) // No account needs relink any more.
+        viewModel.refreshRelinkBanner()
+        assertFalse(viewModel.state.value.relinkBanner)
+    }
+
+    @Test
     fun image404SkipsWithoutDemotion() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val viewModel = startAt(0)

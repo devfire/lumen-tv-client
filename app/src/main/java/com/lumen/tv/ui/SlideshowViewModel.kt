@@ -12,6 +12,7 @@ import com.lumen.tv.data.AccountStatus
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.MAX_PEEK_N
+import com.lumen.tv.data.MeAccount
 import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.Slide
@@ -108,6 +109,9 @@ private const val WINDOW_MAX = WINDOW_AHEAD + WINDOW_BEHIND + 1
 private const val FALLBACK_SIZE = "720p"
 internal const val MAX_CONSECUTIVE_SKIPS = 5
 private const val MAX_ITEM_RETRIES = 4
+private const val NOTICE_MS = 5_000L
+
+private fun List<MeAccount>.anyNeedsRelink() = any { it.accountStatus() == AccountStatus.NeedsRelink }
 
 /**
  * Fullscreen slideshow: countdown starts when the image renders, network
@@ -140,6 +144,8 @@ class SlideshowViewModel(
     private var prefetchJob: Job? = null
     private var skipJob: Job? = null
     private var jumpJob: Job? = null
+    /** Active while [SlideshowUiState.notice] is a passing one; the "paused" notice has no timer. */
+    private var noticeJob: Job? = null
 
     /** Steps queued while a server jump is in flight; consumed as one landing jump, never per-press fetches. */
     private var pendingDelta = 0L
@@ -264,6 +270,7 @@ class SlideshowViewModel(
         val playing = !_state.value.playing
         _state.update { it.copy(playing = playing) }
         if (playing) {
+            clearPausedNotice()
             consecutiveSkips = 0
             if (videoEnded && isCurrentSlideVideo()) {
                 videoEnded = false
@@ -309,6 +316,7 @@ class SlideshowViewModel(
         consecutiveSkips = 0
         itemRetries = 0
         imageRetried = false
+        clearPausedNotice()
         _state.update { it.copy(reconnecting = false, loading = false) }
         launchWindowFill(slide.position)
     }
@@ -341,20 +349,32 @@ class SlideshowViewModel(
             return
         }
         imageRetried = true
-        _state.update {
-            it.copy(
-                sizeBucket = FALLBACK_SIZE,
-                notice = "Reduced image quality to fit this TV",
-            )
-        }
+        _state.update { it.copy(sizeBucket = FALLBACK_SIZE) }
+        showNotice("Reduced image quality to fit this TV")
         refetchCurrentAt(FALLBACK_SIZE)
     }
 
-    fun dismissNotice() {
-        _state.update { it.copy(notice = null) }
+    /** Takes the relink banner down once `/v1/me` reports no account that needs it. */
+    suspend fun refreshRelinkBanner() {
+        val me = withContext(io) { api.me() } as? ApiResult.Ok ?: return
+        if (!me.value.accounts.anyNeedsRelink()) _state.update { it.copy(relinkBanner = false) }
     }
 
     // --- internals ---
+
+    private fun showNotice(text: String) {
+        noticeJob?.cancel()
+        _state.update { it.copy(notice = text) }
+        noticeJob = viewModelScope.launch {
+            delay(NOTICE_MS)
+            _state.update { it.copy(notice = null) }
+        }
+    }
+
+    /** The "paused" notice is stale once a slide renders or playback resumes. */
+    private fun clearPausedNotice() {
+        if (noticeJob?.isActive != true) _state.update { it.copy(notice = null) }
+    }
 
     private fun observeSettings() {
         // Compared with the stored value, not the shown one, which a decode failure may have demoted.
@@ -391,13 +411,7 @@ class SlideshowViewModel(
                         _state.update { it.copy(loading = false, empty = true) }
                         return
                     }
-                    _state.update {
-                        it.copy(
-                            relinkBanner = me.value.accounts.any { a ->
-                                a.accountStatus() == AccountStatus.NeedsRelink
-                            },
-                        )
-                    }
+                    _state.update { it.copy(relinkBanner = me.value.accounts.anyNeedsRelink()) }
                     // `next` returns the slide after `position`, so aim one back;
                     // null (or 0) starts from the first photo.
                     val resumeFrom = when {
@@ -724,6 +738,7 @@ class SlideshowViewModel(
             loadGen++
             cancelInFlight()
             awaitingRender = false // Nothing left to wait for: resuming counts down to the next slide.
+            noticeJob?.cancel()
             val pausedNotice = if (_state.value.relinkBanner) {
                 "Unable to load photos — slideshow paused. Relink account in server admin"
             } else {
@@ -743,7 +758,7 @@ class SlideshowViewModel(
         cancelInFlight()
         resetPendingNav()
         clearWindow() // A broken slide may mean the order shifted; re-window from the server slide.
-        _state.update { it.copy(notice = notice) }
+        showNotice(notice)
         val backoffMs = if (consecutiveSkips <= 1) 0L else reconnectDelayMs(consecutiveSkips - 2)
         skipJob = viewModelScope.launch {
             if (backoffMs > 0L) {
