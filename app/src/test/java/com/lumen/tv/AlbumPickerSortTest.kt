@@ -59,10 +59,13 @@ class AlbumSortTest {
     }
 
     @Test
-    fun createdTiesFallBackToTitleOrder() {
+    fun createdTiesFallBackToIdOrder() {
+        // Same timestamp (e.g. all `0` from a server predating created_at):
+        // id is assigned in first-seen order, so date orders must not
+        // collapse onto the title order.
         val tied = listOf(album(5, "Zulu", 0), album(4, "Alpha", 0), album(6, null, 0))
         assertEquals(listOf(4L, 5L, 6L), sortAlbums(tied, AlbumSort.CreatedAsc).map { it.id })
-        assertEquals(listOf(4L, 5L, 6L), sortAlbums(tied, AlbumSort.CreatedDesc).map { it.id })
+        assertEquals(listOf(6L, 5L, 4L), sortAlbums(tied, AlbumSort.CreatedDesc).map { it.id })
     }
 
     @Test

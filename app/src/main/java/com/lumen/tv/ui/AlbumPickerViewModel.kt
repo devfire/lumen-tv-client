@@ -52,16 +52,19 @@ private val albumTitleComparator: Comparator<Album> =
 
 /**
  * Order [albums] for the picker. Date orders sort by [Album.created_at]
- * (when the server first saw the album; `0`/ties from a bulk first sync
- * fall back to title order so the result stays deterministic).
+ * (when the server first saw the album), then by [Album.id]: the server
+ * assigns ids in first-seen order, so id breaks the ties a bulk first
+ * sync creates (many albums sharing one millisecond, or `0` from a
+ * server predating the field) in true first-seen order instead of
+ * collapsing the date orders onto the title order.
  */
 fun sortAlbums(albums: List<Album>, sort: AlbumSort): List<Album> = when (sort) {
     AlbumSort.Title -> albums.sortedWith(albumTitleComparator)
     AlbumSort.CreatedAsc -> albums.sortedWith(
-        compareBy<Album> { it.created_at }.then(albumTitleComparator),
+        compareBy<Album> { it.created_at }.thenBy { it.id },
     )
     AlbumSort.CreatedDesc -> albums.sortedWith(
-        compareByDescending<Album> { it.created_at }.then(albumTitleComparator),
+        compareByDescending<Album> { it.created_at }.thenByDescending { it.id },
     )
 }
 
