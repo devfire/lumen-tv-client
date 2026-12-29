@@ -19,8 +19,10 @@ import com.lumen.tv.ui.CenterKeyAction
 import com.lumen.tv.ui.CenterKeyTracker
 import com.lumen.tv.ui.approvalUrl
 import com.lumen.tv.ui.formatCountdown
+import com.lumen.tv.data.clampRetryAfterSecs
+import com.lumen.tv.data.reconnectDelayMs
+import com.lumen.tv.data.retryDelayMs
 import com.lumen.tv.ui.pollDelayMs
-import com.lumen.tv.ui.reconnectDelayMs
 import com.lumen.tv.ui.supports4k
 import com.lumen.tv.ui.verifyDisplayUrl
 import java.io.IOException
@@ -165,6 +167,20 @@ class ApiLogicTest {
         assertEquals(20_000L, reconnectDelayMs(2))
         assertEquals(60_000L, reconnectDelayMs(3))
         assertEquals(60_000L, reconnectDelayMs(99))
+    }
+
+    @Test
+    fun retryAfterIsClamped() {
+        // Long.MAX_VALUE used to overflow to -1000 ms; 86400 stalled for a day.
+        assertEquals(300_000L, retryDelayMs(Long.MAX_VALUE, 0))
+        assertEquals(300_000L, retryDelayMs(86_400L, 0))
+        assertEquals(300L, clampRetryAfterSecs(Long.MAX_VALUE))
+        assertEquals(7_000L, retryDelayMs(7L, 0))
+        assertEquals(1_000L, retryDelayMs(0L, 0))
+        assertEquals(1_000L, retryDelayMs(-3L, 0))
+        assertEquals(5_000L, retryDelayMs(null, 0))
+        assertEquals(300_500L, pollDelayMs(Long.MAX_VALUE))
+        assertEquals(300_500L, pollDelayMs(5L, Long.MAX_VALUE))
     }
 
     @Test

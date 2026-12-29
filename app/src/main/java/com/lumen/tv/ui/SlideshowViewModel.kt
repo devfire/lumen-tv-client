@@ -19,6 +19,8 @@ import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.Slide
 import com.lumen.tv.data.accountStatus
 import com.lumen.tv.data.isTransient
+import com.lumen.tv.data.reconnectDelayMs
+import com.lumen.tv.data.retryDelayMs
 import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
 import java.io.IOException
@@ -81,14 +83,6 @@ internal fun classifyVideoError(error: PlaybackException): MediaErrorAction {
     } else {
         MediaErrorAction.Skip(VIDEO_BROKEN)
     }
-}
-
-/** Capped reconnect backoff: 5 → 10 → 20 → 60 s, reset on success. */
-fun reconnectDelayMs(attempt: Int): Long = when {
-    attempt <= 0 -> 5_000L
-    attempt == 1 -> 10_000L
-    attempt == 2 -> 20_000L
-    else -> 60_000L
 }
 
 data class SlideshowUiState(
@@ -452,7 +446,7 @@ class SlideshowViewModel(
                         return
                     }
                     _state.update { it.copy(reconnecting = true, loading = false) }
-                    delay(retryAfterOrBackoff((me as? ApiResult.Http)?.retryAfterSecs, attempt++))
+                    delay(retryDelayMs((me as? ApiResult.Http)?.retryAfterSecs, attempt++))
                 }
             }
         }
@@ -500,7 +494,7 @@ class SlideshowViewModel(
                 return
             }
             _state.update { it.copy(reconnecting = true, loading = false) }
-            delay(retryAfterOrBackoff((res as? ApiResult.Http)?.retryAfterSecs, attempt++))
+            delay(retryDelayMs((res as? ApiResult.Http)?.retryAfterSecs, attempt++))
         }
     }
 
@@ -788,10 +782,6 @@ class SlideshowViewModel(
         skipJob?.cancel()
         jumpJob?.cancel()
     }
-
-    private fun retryAfterOrBackoff(retryAfterSecs: Long?, attempt: Int): Long =
-        if (retryAfterSecs != null) retryAfterSecs.coerceAtLeast(1) * 1000
-        else reconnectDelayMs(attempt)
 
     companion object {
         fun factory(

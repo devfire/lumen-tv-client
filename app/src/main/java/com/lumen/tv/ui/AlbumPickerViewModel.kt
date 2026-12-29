@@ -11,6 +11,7 @@ import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.isTransient
+import com.lumen.tv.data.retryDelayMs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -133,8 +134,7 @@ class AlbumPickerViewModel(
                             return@launch
                         }
                         _state.update { it.copy(reconnecting = true) }
-                        val retryAfter = (res as? ApiResult.Http)?.retryAfterSecs
-                        delay(retryAfter?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
+                        delay(retryDelayMs((res as? ApiResult.Http)?.retryAfterSecs, attempt++))
                     }
                 }
             }

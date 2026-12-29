@@ -11,7 +11,10 @@ import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.PairPoll
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.MAX_RETRY_AFTER_SECS
+import com.lumen.tv.data.clampRetryAfterSecs
 import com.lumen.tv.data.isTransient
+import com.lumen.tv.data.reconnectDelayMs
 import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +37,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 const val POLL_SLACK_MS = 500L
 
 fun pollDelayMs(intervalSecs: Long, retryAfterSecs: Long? = null): Long =
-    ((retryAfterSecs ?: intervalSecs).coerceAtLeast(0) * 1000) + POLL_SLACK_MS
+    ((clampRetryAfterSecs(retryAfterSecs ?: intervalSecs) ?: 0L) * 1000) + POLL_SLACK_MS
 
 fun formatCountdown(remainingSecs: Long): String {
     val s = remainingSecs.coerceAtLeast(0)
@@ -293,7 +296,7 @@ class PairingViewModel(
     }
 
     private suspend fun countdownThenRetry(retryAfterSecs: Long) {
-        var remaining = retryAfterSecs.coerceAtLeast(1)
+        var remaining = retryAfterSecs.coerceIn(1L, MAX_RETRY_AFTER_SECS)
         while (remaining > 0) {
             _state.update { it.copy(loading = false, retryCountdownSecs = remaining) }
             delay(1000)

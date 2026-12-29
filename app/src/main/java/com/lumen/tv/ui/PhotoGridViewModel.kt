@@ -12,6 +12,7 @@ import com.lumen.tv.data.MAX_PEEK_N
 import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.isTransient
+import com.lumen.tv.data.retryDelayMs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,8 +123,7 @@ class PhotoGridViewModel(
                         return
                     }
                     _state.update { it.copy(loading = false, reconnecting = true) }
-                    val retryAfter = (res as? ApiResult.Http)?.retryAfterSecs
-                    delay(retryAfter?.coerceAtLeast(1)?.times(1000) ?: reconnectDelayMs(attempt++))
+                    delay(retryDelayMs((res as? ApiResult.Http)?.retryAfterSecs, attempt++))
                 }
             }
         }

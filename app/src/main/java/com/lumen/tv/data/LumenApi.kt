@@ -210,7 +210,7 @@ class LumenApi(
         } catch (_: Exception) {
             if (status == 401) ApiErrorCode.Unauthorized else ApiErrorCode.Unknown("http_$status")
         }
-        val retrySecs = retryAfter?.trim()?.toLongOrNull()?.coerceAtLeast(0)
+        val retrySecs = clampRetryAfterSecs(retryAfter?.trim()?.toLongOrNull())
         if (status == 401) return ApiResult.Http(ApiErrorCode.Unauthorized, status, retrySecs)
         return ApiResult.Http(code, status, retrySecs)
     }
