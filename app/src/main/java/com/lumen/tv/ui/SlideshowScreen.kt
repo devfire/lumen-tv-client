@@ -1,8 +1,6 @@
 package com.lumen.tv.ui
 
-import android.graphics.Color as AndroidColor
 import android.view.KeyEvent as AndroidKeyEvent
-import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,12 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -27,7 +21,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -37,25 +30,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import coil3.ImageLoader
 import coil3.SingletonImageLoader
-import coil3.compose.AsyncImage
 import coil3.network.HttpException
-import coil3.request.ImageRequest
 import com.lumen.tv.LumenApp
 import com.lumen.tv.data.ImageRequests
 import com.lumen.tv.data.LumenApi
@@ -184,7 +166,7 @@ fun SlideshowScreen(
         key = api.baseUrl.toString() + "#" + (albumId?.toString() ?: "all"),
         factory = SlideshowViewModel.factory(api, store, albumId, startPosition, prefetch, onUnauthorized),
     )
-    val state by vm.state.collectAsState()
+    val state by vm.state.collectAsStateWithLifecycle()
 
     // Otherwise the TV screensaver/sleep timer covers the slideshow.
     DisposableEffect(view) {
@@ -305,6 +287,7 @@ fun SlideshowScreen(
                     onReady = vm::onVideoReady,
                     onEnded = vm::onVideoEnded,
                     onError = vm::onVideoError,
+                    onFocusLost = vm::togglePlay,
                 )
             } else if (request != null) {
                 PhotoSlide(
@@ -385,106 +368,6 @@ fun SlideshowScreen(
             }
         } else {
             Centered(if (state.reconnecting) "Reconnecting…" else "Loading…")
-        }
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun VideoSlide(
-    slideId: Long,
-    videoUrl: String,
-    retryNonce: Int,
-    posterRequest: ImageRequest?,
-    imageLoader: ImageLoader,
-    playing: Boolean,
-    videoDataSourceFactory: DataSource.Factory,
-    onReady: () -> Unit,
-    onEnded: () -> Unit,
-    onError: (PlaybackException) -> Unit,
-) {
-    val context = LocalContext.current
-    val currentOnReady by rememberUpdatedState(onReady)
-    val currentOnEnded by rememberUpdatedState(onEnded)
-    val currentOnError by rememberUpdatedState(onError)
-    var firstFrameRendered by remember(slideId, retryNonce) { mutableStateOf(false) }
-
-    val player = remember(slideId, videoUrl, retryNonce) {
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(videoDataSourceFactory))
-            .build()
-    }
-
-    DisposableEffect(player) {
-        var readyNotified = false
-        val listener = object : Player.Listener {
-            override fun onRenderedFirstFrame() {
-                firstFrameRendered = true
-            }
-
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                when (playbackState) {
-                    Player.STATE_READY -> {
-                        if (!readyNotified) {
-                            readyNotified = true
-                            currentOnReady()
-                        }
-                    }
-                    Player.STATE_ENDED -> currentOnEnded()
-                }
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                currentOnError(error)
-            }
-        }
-        player.addListener(listener)
-        player.setMediaItem(MediaItem.fromUri(videoUrl))
-        player.playWhenReady = playing
-        player.prepare()
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
-    }
-
-    LaunchedEffect(player, playing) {
-        player.playWhenReady = playing
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShutterBackgroundColor(AndroidColor.TRANSPARENT)
-                    this.player = player
-                }
-            },
-            update = { view ->
-                if (view.player !== player) {
-                    view.player = player
-                }
-            },
-            onRelease = { view ->
-                view.player = null
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-        // Render poster over PlayerView until the first frame arrives so
-        // SurfaceView hole-punching does not show black while buffering.
-        if (!firstFrameRendered && posterRequest != null) {
-            AsyncImage(
-                model = posterRequest,
-                contentDescription = "Slideshow video poster",
-                modifier = Modifier.fillMaxSize(),
-                imageLoader = imageLoader,
-                contentScale = ContentScale.Fit,
-            )
         }
     }
 }
