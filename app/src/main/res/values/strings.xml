@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Lumen TV</string>
+    <!-- Count of slideshow items (photos and videos) in an album. "item" is
+         used rather than "photo" because albums can contain videos. -->
+    <plurals name="item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
 </resources>

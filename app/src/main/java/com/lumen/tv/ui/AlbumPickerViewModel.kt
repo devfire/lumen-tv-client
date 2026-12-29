@@ -47,10 +47,15 @@ enum class AlbumSort(val label: String) {
     }
 }
 
-/** Untitled albums last, then title, then id: mirrors the server's title order. */
+/**
+ * Untitled albums last, then title, then id. The title step is
+ * case-insensitive (`String.CASE_INSENSITIVE_ORDER`), so `apple` sorts
+ * before `Mango` as a user expects from "Title A–Z"; the server's binary
+ * order (`Mango, Zebra, apple`) is not shown.
+ */
 private val albumTitleComparator: Comparator<Album> =
     compareBy<Album> { it.title.isNullOrBlank() }
-        .thenBy { it.title }
+        .thenComparator { a, b -> String.CASE_INSENSITIVE_ORDER.compare(a.title ?: "", b.title ?: "") }
         .thenBy { it.id }
 
 /**

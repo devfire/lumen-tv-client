@@ -30,6 +30,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.tv.material3.Button
@@ -38,6 +39,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
+import com.lumen.tv.R
 import com.lumen.tv.data.Album
 import com.lumen.tv.data.LumenApi
 
@@ -125,7 +127,11 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                     items(sortedAlbums, key = { it.id }) { album ->
                         AlbumCard(
                             title = album.displayTitle,
-                            subtitle = "${album.item_count} photos",
+                            subtitle = pluralStringResource(
+                                R.plurals.item_count,
+                                album.item_count.toInt(),
+                                album.item_count,
+                            ),
                             coverUrl = album.cover_image_url?.let { api.resolve(it) },
                             selected = lastAlbumId == album.id,
                             modifier = gridFocus.cell(album.id),

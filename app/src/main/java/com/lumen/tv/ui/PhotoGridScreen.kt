@@ -34,12 +34,14 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import com.lumen.tv.R
 import com.lumen.tv.data.LumenApi
 import coil3.compose.AsyncImage
 import com.lumen.tv.data.MAX_PEEK_N
@@ -110,7 +112,12 @@ fun PhotoGridScreen(
         ) {
             Column {
                 Text(title, style = MaterialTheme.typography.headlineMedium)
-                state.total?.let { Text("$it photos", style = MaterialTheme.typography.bodyMedium) }
+                state.total?.let {
+                    Text(
+                        pluralStringResource(R.plurals.item_count, it.toInt(), it),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             Button(onClick = onOpenSettings) { Text("Settings") }
         }

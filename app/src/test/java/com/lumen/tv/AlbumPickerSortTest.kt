@@ -45,7 +45,20 @@ class AlbumSortTest {
 
     @Test
     fun titleSortKeepsUntitledLast() {
-        assertEquals(listOf(2L, 1L, 3L), sortAlbums(wire, AlbumSort.Title).map { it.id })
+        // Case-insensitive: `alpha` sorts before `Beta`.
+        assertEquals(listOf(1L, 2L, 3L), sortAlbums(wire, AlbumSort.Title).map { it.id })
+    }
+
+    @Test
+    fun titleSortIsCaseInsensitive() {
+        // The server's binary order is Mango, Zebra, apple; "Title A–Z"
+        // must show apple, Mango, Zebra.
+        val albums = listOf(
+            album(1, "Mango", 0),
+            album(2, "Zebra", 0),
+            album(3, "apple", 0),
+        )
+        assertEquals(listOf(3L, 1L, 2L), sortAlbums(albums, AlbumSort.Title).map { it.id })
     }
 
     @Test
