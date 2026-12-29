@@ -11,7 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -25,11 +27,18 @@ import androidx.tv.material3.Text
 fun ServerUrlScreen(vm: ServerUrlViewModel) {
     val state by vm.state.collectAsState()
     val firstFocus = remember { FocusRequester() }
+    // Auto-focus the first server once, and never while the user is typing an address.
+    var interacted by remember { mutableStateOf(false) }
+    var autoFocused by remember { mutableStateOf(false) }
+
+    // Fresh scan on every entry (e.g. returning from the pairing screen).
+    LaunchedEffect(Unit) { vm.rescan() }
 
     LaunchedEffect(state.servers) {
-        if (state.servers.isNotEmpty()) {
+        if (!autoFocused && !interacted && state.servers.isNotEmpty()) {
             try {
                 firstFocus.requestFocus()
+                autoFocused = true
             } catch (_: IllegalStateException) {
             }
         }
@@ -64,10 +73,17 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
             }
         }
 
+        Button(onClick = { vm.rescan() }) {
+            Text("Rescan for servers")
+        }
+
         ServerUrlField(
             label = "Server address (e.g. 192.168.x.x:8080 or https://…)",
             value = state.manualUrl,
-            onValueChange = vm::onManualUrlChange,
+            onValueChange = {
+                interacted = true
+                vm.onManualUrlChange(it)
+            },
             modifier = Modifier.fillMaxWidth(),
         )
 

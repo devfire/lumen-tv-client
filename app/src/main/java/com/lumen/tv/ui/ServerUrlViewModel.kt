@@ -18,12 +18,16 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** How often a listed-but-not-ready server is re-checked until it reports ready. */
+const val NOT_READY_POLL_MS = 5_000L
 
 data class ServerCandidate(
     val url: String,
@@ -56,8 +60,36 @@ class ServerUrlViewModel(
     private var scanJob: Job? = null
     private val seen: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    private var pollJob: Job? = null
+
+    /**
+     * Poll `/readyz` while a listed server is not ready. The loop stops as
+     * soon as nothing is waiting to be re-checked; [markChecked] restarts it
+     * when a check leaves a server not ready, so an idle list costs no timer.
+     */
+    private fun ensurePolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(NOT_READY_POLL_MS)
+                recheckNotReady()
+                if (_state.value.servers.none { !it.ready && !it.checking }) return@launch
+            }
+        }
+    }
+
     init {
         startDiscovery()
+    }
+
+    /** Restart discovery (e.g. "Change server" returns here) and re-check not-ready servers now. */
+    fun rescan() {
+        scanJob?.cancel()
+        discovery?.stop()
+        seen.clear()
+        _state.update { it.copy(scanned = false) }
+        startDiscovery()
+        recheckNotReady()
     }
 
     fun onManualUrlChange(value: String) {
@@ -75,6 +107,12 @@ class ServerUrlViewModel(
             val ok = withContext(io) { validate(api) }
             if (ok == null) {
                 _state.update { it.copy(connecting = false, error = "Server not reachable") }
+                return@launch
+            }
+            if (!ok) {
+                // Same readiness rule as the discovered list: a not-ready
+                // server is not connectable, typed in or discovered.
+                _state.update { it.copy(connecting = false, error = "Server not ready yet — try again shortly") }
                 return@launch
             }
             sessionStore.setServerUrl(api.baseUrl.toString())
@@ -101,8 +139,20 @@ class ServerUrlViewModel(
 
     private fun onDiscovered(found: DiscoveredServer) {
         val url = found.url
+        // Already listed (e.g. re-announced after a rescan): poll/rescan re-checks it.
+        if (_state.value.servers.any { it.url == url }) return
         if (!seen.add(url)) return
-        _state.update { it.copy(servers = it.servers + ServerCandidate(url, ready = false, checking = true)) }
+        checkCandidate(url)
+    }
+
+    private fun checkCandidate(url: String) {
+        _state.update { s ->
+            if (s.servers.any { it.url == url }) {
+                s.copy(servers = s.servers.map { if (it.url == url) it.copy(checking = true) else it })
+            } else {
+                s.copy(servers = s.servers + ServerCandidate(url, ready = false, checking = true))
+            }
+        }
         viewModelScope.launch {
             val ready = withContext(io) {
                 val api = apiFor(url) ?: return@withContext null
@@ -110,6 +160,11 @@ class ServerUrlViewModel(
             }
             markChecked(url, ready)
         }
+    }
+
+    /** Re-validate listed-but-not-ready servers that are not already being checked. */
+    private fun recheckNotReady() {
+        _state.value.servers.filter { !it.ready && !it.checking }.map { it.url }.forEach(::checkCandidate)
     }
 
     private fun markChecked(url: String, ready: Boolean?) {
@@ -126,6 +181,7 @@ class ServerUrlViewModel(
             }
         }
         if (ready == null) seen.remove(url)
+        if (ready == false) ensurePolling()
     }
 
     /**
@@ -143,6 +199,7 @@ class ServerUrlViewModel(
 
     override fun onCleared() {
         scanJob?.cancel()
+        pollJob?.cancel()
         discovery?.stop()
     }
 

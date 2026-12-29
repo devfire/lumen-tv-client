@@ -214,6 +214,69 @@ class ServerUrlViewModelTest {
         assertTrue(viewModel.state.value.servers.single().ready)
     }
 
+    @Test
+    fun notReadyCandidateIsRecheckedByPoll() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"not_ready"}""", code = 503))
+
+        val viewModel = vm()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(false, viewModel.state.value.servers.single().ready)
+
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"ready"}"""))
+        advanceTimeBy(com.lumen.tv.ui.NOT_READY_POLL_MS + 1)
+        runCurrent()
+
+        assertTrue(viewModel.state.value.servers.single().ready)
+    }
+
+    @Test
+    fun rescanRechecksNotReadyServerWithoutDuplicating() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"not_ready"}""", code = 503))
+
+        val viewModel = vm()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(false, viewModel.state.value.servers.single().ready)
+
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"ready"}"""))
+        viewModel.rescan()
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(1, viewModel.state.value.servers.size)
+        assertTrue(viewModel.state.value.servers.single().ready)
+    }
+
+    @Test
+    fun manualConnectRejectsNotReadyServer() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"not_ready"}""", code = 503))
+        var connected = false
+        val viewModel = vm(onConnected = { connected = true })
+        server.enqueue(json("""{"status":"ok"}"""))
+        server.enqueue(json("""{"status":"not_ready"}""", code = 503))
+
+        viewModel.connect("http://anything:1")
+        runCurrent()
+        advanceTimeBy(1_000)
+        runCurrent()
+
+        assertEquals(false, connected)
+        assertEquals("", store.session.first().serverUrl)
+        assertTrue(viewModel.state.value.error?.contains("not ready") == true)
+    }
+
     /** Fires the discovery callback on start; the scan itself is faked. */
     private class FakeDiscovery(private val fire: () -> Unit) : LumenDiscovery {
         override fun start() = fire()
