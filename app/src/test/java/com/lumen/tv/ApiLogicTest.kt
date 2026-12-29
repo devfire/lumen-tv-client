@@ -292,4 +292,18 @@ class ApiLogicTest {
         assertEquals(listOf("start-a", "end-a", "start-b", "end-b"), events)
         q.close()
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun resolveQueueHungResolveDoesNotBlockNext() = runTest {
+        val events = mutableListOf<String>()
+        val q = ResolveQueue<String>(this) { item ->
+            if (item == "hung") kotlinx.coroutines.delay(Long.MAX_VALUE) else events += item
+        }
+        q.enqueue("hung")
+        q.enqueue("next")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("next"), events)
+        q.close()
+    }
 }

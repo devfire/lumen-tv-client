@@ -9,6 +9,7 @@ import androidx.annotation.RequiresApi
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import com.lumen.tv.data.LumenApi
 
 /** mDNS service type for lumen servers (new convention; best-effort). */
@@ -23,6 +25,13 @@ const val LUMEN_SERVICE_TYPE = "_lumen._tcp."
 
 /** How long to scan before reporting "no servers found". */
 const val SCAN_TIMEOUT_MS = 10_000L
+
+/**
+ * Max time to wait for one service resolve before dropping it. Android may
+ * never call back for an unresponsive service; without a timeout the serial
+ * queue would stall and every later service would be dropped.
+ */
+const val RESOLVE_TIMEOUT_MS = 2_000L
 
 data class DiscoveredServer(val host: String, val port: Int) {
     val url: String get() = LumenApi.candidateUrl(host, port)
@@ -45,7 +54,9 @@ class ResolveQueue<T>(
     private val worker: Job = scope.launch {
         for (item in pending) {
             try {
-                resolve(item)
+                withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolve(item) }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 // One bad resolve must not stall the queue.
             }
@@ -183,29 +194,36 @@ class LumenNsdDiscovery(
                 }
                 override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                     emitHost(serviceInfo)
-                    try {
-                        manager.unregisterServiceInfoCallback(this)
-                    } catch (_: IllegalArgumentException) {
-                    }
+                    unregister(manager, this)
                     if (cont.isActive) cont.resume(Unit) {}
                 }
                 override fun onServiceLost() {
+                    // invokeOnCancellation only runs on cancellation, not after
+                    // a normal resume, so unregister here or the callback leaks.
+                    unregister(manager, this)
                     if (cont.isActive) cont.resume(Unit) {}
                 }
                 override fun onServiceInfoCallbackUnregistered() = Unit
             }
             try {
                 manager.registerServiceInfoCallback(info, executor, callback)
-                cont.invokeOnCancellation {
-                    try {
-                        manager.unregisterServiceInfoCallback(callback)
-                    } catch (_: IllegalArgumentException) {
-                    }
-                }
+                cont.invokeOnCancellation { unregister(manager, callback) }
             } catch (e: IllegalArgumentException) {
                 Log.w(TAG, "register callback rejected", e)
                 if (cont.isActive) cont.resume(Unit) {}
             }
+        }
+    }
+
+    @RequiresApi(34)
+    private fun unregister(
+        manager: NsdManager,
+        callback: NsdManager.ServiceInfoCallback,
+    ) {
+        try {
+            manager.unregisterServiceInfoCallback(callback)
+        } catch (_: IllegalArgumentException) {
+            // Already unregistered (e.g. callback and cancellation both fire).
         }
     }
 
