@@ -1,9 +1,17 @@
 import java.util.Properties
 
 plugins {
-    id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose")
-    id("org.jetbrains.kotlin.plugin.serialization")
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+// versionCode is derived from versionName (major * 10000 + minor * 100 +
+// patch) so installed builds can be told apart and downgrades blocked
+// without hand-bumping a second number.
+val appVersionName = "1.0.1"
+val appVersionCode = appVersionName.split(".").let {
+    it[0].toInt() * 10_000 + it[1].toInt() * 100 + it[2].toInt()
 }
 
 // Release signing lives outside git: keystore/keystore.properties holds
@@ -24,8 +32,8 @@ android {
         // dependency declares a higher minSdk.
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -66,6 +74,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin {
+        // Compile on JDK 21 (matching the Gradle daemon / Robolectric
+        // requirement); bytecode target stays JVM 17 for desugaring.
+        jvmToolchain(21)
         compilerOptions {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
@@ -82,46 +93,40 @@ android {
     }
 }
 
-// Versions verified 2026-12-08 via Maven Central/Google Maven metadata +
-// Context7 docs, constrained to compileSdk 36 (see the note in
-// `dependencies` below).
+// All versions live in gradle/libs.versions.toml; the compileSdk-36
+// constraint behind them is documented there.
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
-    // Newest versions that build against compileSdk 36 (verified via AAR
-    // `minCompileSdk` metadata + the AGP check): Compose 1.12, OkHttp 5.5.1
-    // and Coil 3.7.0 already require the unpublished SDK 37.
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.00")
-    implementation(composeBom)
-    androidTestImplementation(composeBom)
+    implementation(platform(libs.compose.bom))
+    androidTestImplementation(platform(libs.compose.bom))
 
-    implementation("androidx.core:core-ktx:1.18.0")
-    implementation("androidx.activity:activity-compose:1.13.0")
-    implementation("androidx.tv:tv-material:1.1.0")
-    implementation("androidx.tv:tv-foundation:1.0.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
-    implementation("androidx.navigation:navigation-compose:2.9.8")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation(libs.core.ktx)
+    implementation(libs.activity.compose)
+    implementation(libs.tv.material)
+    implementation(libs.tv.foundation)
+    implementation(libs.lifecycle.viewmodel.compose)
+    implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.navigation.compose)
+    implementation(libs.kotlinx.coroutines.android)
 
-    implementation("com.squareup.okhttp3:okhttp:5.4.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    implementation("io.coil-kt.coil3:coil-compose:3.5.0")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
-    implementation("io.coil-kt.coil3:coil-network-cache-control:3.5.0")
-    implementation("androidx.datastore:datastore-preferences:1.3.0")
+    implementation(libs.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
+    implementation(libs.coil.network.cache.control)
+    implementation(libs.datastore.preferences)
     // QR rendering for the pairing verify URL (pure-Java core, no camera dep).
-    implementation("com.google.zxing:core:3.5.4")
+    implementation(libs.zxing.core)
     // Progressive H.264/AAC MP4 playback (verified minCompileSdk=36 across all three AARs).
-    val media3Version = "1.11.1"
-    implementation("androidx.media3:media3-exoplayer:$media3Version")
-    implementation("androidx.media3:media3-ui:$media3Version")
-    implementation("androidx.media3:media3-datasource-okhttp:$media3Version")
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
+    implementation(libs.media3.datasource.okhttp)
 
-    testImplementation("junit:junit:4.13.2")
-    testImplementation("androidx.test:core:1.7.0")
-    testImplementation("com.squareup.okhttp3:mockwebserver:5.4.0")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    testImplementation("androidx.datastore:datastore-preferences-core:1.3.0")
-    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation(libs.junit)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.datastore.preferences.core)
+    testImplementation(libs.robolectric)
 }
