@@ -267,20 +267,26 @@ class SlideshowViewModel(
     }
 
     fun togglePlay() {
-        val playing = !_state.value.playing
-        _state.update { it.copy(playing = playing) }
-        if (playing) {
-            clearPausedNotice()
-            consecutiveSkips = 0
-            if (videoEnded && isCurrentSlideVideo()) {
-                videoEnded = false
-                next()
-            } else {
-                scheduleAdvance()
-            }
+        if (_state.value.playing) pause() else play()
+    }
+
+    /** Does nothing while playing, so a repeated Play cannot restart the countdown. */
+    fun play() {
+        if (_state.value.playing) return
+        _state.update { it.copy(playing = true) }
+        clearPausedNotice()
+        consecutiveSkips = 0
+        if (videoEnded && isCurrentSlideVideo()) {
+            videoEnded = false
+            next()
         } else {
-            advanceJob?.cancel()
+            scheduleAdvance()
         }
+    }
+
+    fun pause() {
+        _state.update { it.copy(playing = false) }
+        advanceJob?.cancel()
     }
 
     /** Coil `onSuccess`: persist, warm the TV-local cache, start countdown. */

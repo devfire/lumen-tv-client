@@ -223,7 +223,7 @@ fun SlideshowScreen(
             .onKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 when (event.key) {
-                    Key.DirectionCenter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                    Key.DirectionCenter -> {
                         when (native.action) {
                             AndroidKeyEvent.ACTION_DOWN -> {
                                 if (centerKeyTracker.onKeyDown(native.repeatCount, native.isLongPress) == CenterKeyAction.OpenSettings) {
@@ -241,15 +241,26 @@ fun SlideshowScreen(
                             else -> false
                         }
                     }
+                    // Unlike OK, media keys have no long press: they act once, on the way down.
+                    Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                        if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+                            when (event.key) {
+                                Key.MediaPlay -> vm.play()
+                                Key.MediaPause -> vm.pause()
+                                else -> vm.togglePlay()
+                            }
+                        }
+                        true
+                    }
                     else -> {
                         if (native.action != AndroidKeyEvent.ACTION_DOWN) {
                             return@onKeyEvent false
                         }
                         when (event.key) {
-                            Key.DirectionRight, Key.MediaNext, Key.MediaStepForward -> {
+                            Key.DirectionRight, Key.MediaNext, Key.MediaStepForward, Key.MediaFastForward -> {
                                 vm.next(); true
                             }
-                            Key.DirectionLeft, Key.MediaPrevious, Key.MediaStepBackward -> {
+                            Key.DirectionLeft, Key.MediaPrevious, Key.MediaStepBackward, Key.MediaRewind -> {
                                 vm.prev(); true
                             }
                             Key.Menu -> {
@@ -296,7 +307,7 @@ fun SlideshowScreen(
                     onReady = vm::onVideoReady,
                     onEnded = vm::onVideoEnded,
                     onError = vm::onVideoError,
-                    onFocusLost = vm::togglePlay,
+                    onFocusLost = vm::pause,
                 )
             } else if (request != null) {
                 PhotoSlide(

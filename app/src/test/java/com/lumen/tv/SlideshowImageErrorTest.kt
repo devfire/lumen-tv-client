@@ -569,6 +569,18 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun playAndPauseAreIdempotent() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = vm()
+
+        viewModel.play()
+        assertTrue(viewModel.state.value.playing)
+        viewModel.pause()
+        viewModel.pause()
+        assertFalse(viewModel.state.value.playing)
+    }
+
+    @Test
     fun onlyVideoReplaysWhenItEnds() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.enqueue(me())
