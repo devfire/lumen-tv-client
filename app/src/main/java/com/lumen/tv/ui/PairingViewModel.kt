@@ -1,5 +1,6 @@
 package com.lumen.tv.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -10,10 +11,12 @@ import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.PairPoll
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.isTransient
 import java.net.URLEncoder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -208,18 +211,29 @@ class PairingViewModel(
 
     private suspend fun runPollLoop(deviceCode: String, initialInterval: Long) {
         var interval = initialInterval.coerceAtLeast(1)
+        var failures = 0
+        // Transient failures keep the code: retry with backoff until it expires.
+        suspend fun backOff() {
+            _state.update { it.copy(reconnecting = true, statusMessage = null) }
+            delay(maxOf(pollDelayMs(interval), reconnectDelayMs(failures++)))
+        }
         while (true) {
-            val res = withContext(io) { api.pollPair(deviceCode) }
+            if (failures > 0 && _state.value.expiresInSecs <= 0) {
+                return fail("Code expired — get a new code", terminal = true)
+            }
+            val res = pollAndPersist(deviceCode) ?: return fail(
+                "Could not save the pairing. Remove this TV in the admin page, then get a new code.",
+                terminal = true,
+            )
             when (res) {
                 is ApiResult.Ok -> when (val poll = res.value) {
                     is PairPoll.Pending -> {
+                        failures = 0
                         interval = poll.interval.coerceAtLeast(1)
                         _state.update { it.copy(reconnecting = false, statusMessage = null) }
                         delay(pollDelayMs(interval))
                     }
                     is PairPoll.Approved -> {
-                        // Persist before navigating: the token is one-shot.
-                        sessionStore.setPairing(poll.device_token, poll.device_id, poll.device_name)
                         _events.emit(PairingEvent.Approved)
                         onApproved()
                         return
@@ -237,15 +251,38 @@ class PairingViewModel(
                     ApiErrorCode.RateLimited -> {
                         delay(pollDelayMs(interval, res.retryAfterSecs ?: 60))
                     }
-                    else -> return fail("Pairing failed. Get a new code.", terminal = true)
+                    else -> if (res.isTransient()) {
+                        backOff()
+                    } else {
+                        return fail("Pairing failed. Get a new code.", terminal = true)
+                    }
                 }
-                is ApiResult.Network -> {
-                    _state.update { it.copy(reconnecting = true, statusMessage = "Reconnecting…") }
-                    delay(pollDelayMs(interval))
-                }
+                is ApiResult.Network -> backOff()
             }
         }
     }
+
+    /**
+     * One poll, with an approval persisted before it returns. Uncancellable:
+     * the server deletes the pairing row when it hands out the token, so a
+     * discarded response or interrupted write orphans the device.
+     * Returns `null` if the token could not be saved.
+     */
+    private suspend fun pollAndPersist(deviceCode: String): ApiResult<PairPoll>? =
+        withContext(NonCancellable + io) {
+            val res = api.pollPair(deviceCode)
+            val poll = (res as? ApiResult.Ok)?.value
+            if (poll is PairPoll.Approved) {
+                try {
+                    sessionStore.setPairing(poll.device_token, poll.device_id, poll.device_name)
+                } catch (e: Exception) {
+                    // Keystore and DataStore failures share no narrower supertype.
+                    Log.w("PairingViewModel", "Failed to save pairing", e)
+                    return@withContext null
+                }
+            }
+            res
+        }
 
     private fun fail(message: String, terminal: Boolean) {
         pollJob?.cancel()

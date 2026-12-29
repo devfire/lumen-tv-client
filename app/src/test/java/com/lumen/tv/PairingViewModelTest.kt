@@ -131,6 +131,23 @@ class PairingViewModelTest {
     }
 
     @Test
+    fun serverErrorDuringPollKeepsTheCode() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(json("""{"device_code":"dc","user_code":"AB-CD","verify_url":"/pair","expires_in":600,"interval":1}"""))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(json("""{"status":"approved","device_id":1,"device_name":"D","device_token":"t"}"""))
+
+        var navigated = false
+        vm { navigated = true }
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+
+        assertTrue(navigated)
+        assertEquals("t", store.session.first().deviceToken)
+    }
+
+    @Test
     fun startPairPopulatesHumanReadableVerifyUrl() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         server.enqueue(json("""{"device_code":"dc","user_code":"AB-CD","verify_url":"/pair","expires_in":600,"interval":5}"""))
