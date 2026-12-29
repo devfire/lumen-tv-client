@@ -60,6 +60,9 @@ internal enum class CenterKeyAction {
     OpenSettings,
 }
 
+/** Result of [CenterKeyTracker.onKeyUp]: whether the key-up was consumed, plus the action. */
+internal data class CenterKeyUp(val consumed: Boolean, val action: CenterKeyAction)
+
 /**
  * Distinguishes short press (toggle play on key-up) from long press (open
  * settings on first repeat / long-press flag) without firing togglePlay on the
@@ -82,14 +85,14 @@ internal class CenterKeyTracker {
         return CenterKeyAction.None
     }
 
-    fun onKeyUp(isCanceled: Boolean): Pair<Boolean, CenterKeyAction> {
+    fun onKeyUp(isCanceled: Boolean): CenterKeyUp {
         val wasDown = down
         val wasLongPress = longPressFired
         down = false
         longPressFired = false
-        if (!wasDown) return false to CenterKeyAction.None
+        if (!wasDown) return CenterKeyUp(false, CenterKeyAction.None)
         val action = if (!wasLongPress && !isCanceled) CenterKeyAction.TogglePlay else CenterKeyAction.None
-        return true to action
+        return CenterKeyUp(true, action)
     }
 
     fun reset() {

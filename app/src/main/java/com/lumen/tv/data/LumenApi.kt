@@ -317,6 +317,18 @@ class LumenApi(
         /** True iff `GET /healthz` returned HTTP 200 with JSON `{"status":"ok"}`. */
         fun isHealthyResponse(code: Int, body: String): Boolean =
             code == 200 && decodeOrNull<HealthStatus>(body)?.status == "ok"
+
+        /**
+         * URLs to try, in order, for a discovered [url]: HTTPS first, then the
+         * plaintext URL as discovered. An HTTPS URL is probed only as itself, so
+         * a server already proven to speak TLS is never downgraded to HTTP.
+         */
+        fun probeUrls(url: String): List<String> =
+            if (url.startsWith("http://", ignoreCase = true)) {
+                listOf("https://" + url.substringAfter("://"), url)
+            } else {
+                listOf(url)
+            }
     }
 }
 

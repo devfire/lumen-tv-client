@@ -10,7 +10,6 @@ composeBom = "2026.06.00"
 coreKtx = "1.18.0"
 activityCompose = "1.13.0"
 tvMaterial = "1.1.0"
-tvFoundation = "1.0.0"
 lifecycle = "2.10.0"
 navigationCompose = "2.9.8"
 coroutines = "1.11.0"
@@ -30,7 +29,6 @@ compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeB
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 tv-material = { module = "androidx.tv:tv-material", version.ref = "tvMaterial" }
-tv-foundation = { module = "androidx.tv:tv-foundation", version.ref = "tvFoundation" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
 lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigationCompose" }

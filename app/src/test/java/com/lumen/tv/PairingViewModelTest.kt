@@ -4,7 +4,6 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
-import com.lumen.tv.ui.PairingEvent
 import com.lumen.tv.ui.PairingViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -13,7 +12,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -93,16 +91,13 @@ class PairingViewModelTest {
         server.enqueue(json("""{"status":"approved","device_id":7,"device_name":"Den","device_token":"tok-1"}"""))
 
         var navigated = false
-        val viewModel = vm { navigated = true }
-        val events = mutableListOf<PairingEvent>()
-        backgroundScope.launch { viewModel.events.collect { events += it } }
+        vm { navigated = true }
         runCurrent()
         advanceTimeBy(5_000)
         runCurrent()
 
-        assertEquals(listOf(PairingEvent.Approved), events)
         assertTrue(navigated)
-        // Persisted before the event was emitted (setPairing suspends to disk).
+        // Persisted before navigating (setPairing suspends to disk).
         assertEquals("tok-1", store.session.first().deviceToken)
         assertEquals(7L, store.session.first().deviceId)
     }
@@ -119,14 +114,11 @@ class PairingViewModelTest {
         )
         server.enqueue(json("""{"status":"approved","device_id":1,"device_name":"D","device_token":"t"}"""))
 
-        val viewModel = vm()
-        val events = mutableListOf<PairingEvent>()
-        backgroundScope.launch { viewModel.events.collect { events += it } }
+        vm()
         runCurrent()
         advanceTimeBy(30_000)
         runCurrent()
         assertEquals(3, server.requestCount)
-        assertEquals(listOf(PairingEvent.Approved), events)
         assertNotNull(store.session.first().deviceToken)
     }
 

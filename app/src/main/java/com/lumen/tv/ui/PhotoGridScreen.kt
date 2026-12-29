@@ -141,7 +141,7 @@ fun PhotoGridScreen(
                 }
             }
             state.error != null -> {
-                Text(state.error!!, color = MaterialTheme.colorScheme.error)
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = vm::retry, modifier = Modifier.focusRequester(buttonFocus)) { Text("Retry") }
             }

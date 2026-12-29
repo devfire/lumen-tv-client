@@ -174,7 +174,7 @@ class ServerUrlViewModel(
      * no probe answered).
      */
     private suspend fun probeCandidate(url: String): Pair<String, Boolean?> {
-        for (probe in ServerValidation.probeUrls(url)) {
+        for (probe in LumenApi.probeUrls(url)) {
             val api = apiFor(probe) ?: continue
             val ready = validate(api) ?: continue
             return probe to ready
@@ -236,23 +236,3 @@ class ServerUrlViewModel(
     }
 }
 
-
-
-/** Test seam: pure candidate bookkeeping without Android NSD. */
-object ServerValidation {
-    fun candidateUrl(host: String, port: Int): String = LumenApi.candidateUrl(host, port)
-
-    fun acceptsHealth(code: Int, body: String): Boolean = LumenApi.isHealthyResponse(code, body)
-
-    /**
-     * URLs to try, in order, for a discovered [url]: HTTPS first, then the
-     * plaintext URL as discovered. An HTTPS URL is probed only as itself, so
-     * a server already proven to speak TLS is never downgraded to HTTP.
-     */
-    fun probeUrls(url: String): List<String> =
-        if (url.startsWith("http://", ignoreCase = true)) {
-            listOf("https://" + url.substringAfter("://"), url)
-        } else {
-            listOf(url)
-        }
-}

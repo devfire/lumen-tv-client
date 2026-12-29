@@ -1,5 +1,11 @@
 # Android TV app plan (`android-tv-app`)
 
+> **Historical design doc** — the plan this repo was built from. It describes the
+> pre-implementation state (plaintext token storage, cleartext-HTTP-only
+> discovery, no album picker). The shipped app now encrypts the token at rest,
+> probes discovered servers over HTTPS first, and has an album picker. Treat
+> this file as history; the source is the source of truth.
+
 ## Context
 
 Build the greenfield Android TV photo-slideshow client in `/home/igor/Documents/lumen-tv-client` (currently empty directory — verified) against the ../lumen-tv server (plain HTTP LAN `http://<server-lan-ip>:8080`, no TLS/CORS — verified in `../lumen-tv/src/config.rs`, `compose.yaml`, `src/http/mod.rs`; server advertises nothing over mDNS/DNS-SD today — verified by grep for mdns/avahi/dns-sd/registerService across `../lumen-tv/src`, `compose.yaml`, `Dockerfile`, `README.md`: no matches).

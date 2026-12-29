@@ -17,6 +17,7 @@ import com.lumen.tv.discovery.matchesLumenServiceType
 import com.lumen.tv.discovery.selectBestHost
 import com.lumen.tv.ui.CenterKeyAction
 import com.lumen.tv.ui.CenterKeyTracker
+import com.lumen.tv.ui.CenterKeyUp
 import com.lumen.tv.ui.approvalUrl
 import com.lumen.tv.ui.formatCountdown
 import com.lumen.tv.data.clampRetryAfterSecs
@@ -219,26 +220,26 @@ class ApiLogicTest {
         val tracker = CenterKeyTracker()
 
         // Orphan key-up (e.g., from previous screen) is ignored and not consumed.
-        assertEquals(false to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
+        assertEquals(CenterKeyUp(false, CenterKeyAction.None), tracker.onKeyUp(isCanceled = false))
 
         // Short press: no action on down, toggle play on up.
         assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
-        assertEquals(true to CenterKeyAction.TogglePlay, tracker.onKeyUp(isCanceled = false))
+        assertEquals(CenterKeyUp(true, CenterKeyAction.TogglePlay), tracker.onKeyUp(isCanceled = false))
 
         // Long press via repeat: open settings once on first repeat, no toggle on up.
         assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
         assertEquals(CenterKeyAction.OpenSettings, tracker.onKeyDown(repeatCount = 1, isLongPress = false))
         assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 2, isLongPress = false))
-        assertEquals(true to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
+        assertEquals(CenterKeyUp(true, CenterKeyAction.None), tracker.onKeyUp(isCanceled = false))
 
         // Canceled press: consumed on up, no toggle play.
         assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
-        assertEquals(true to CenterKeyAction.None, tracker.onKeyUp(isCanceled = true))
+        assertEquals(CenterKeyUp(true, CenterKeyAction.None), tracker.onKeyUp(isCanceled = true))
 
         // Reset clears in-flight press.
         assertEquals(CenterKeyAction.None, tracker.onKeyDown(repeatCount = 0, isLongPress = false))
         tracker.reset()
-        assertEquals(false to CenterKeyAction.None, tracker.onKeyUp(isCanceled = false))
+        assertEquals(CenterKeyUp(false, CenterKeyAction.None), tracker.onKeyUp(isCanceled = false))
     }
 
     @Test
@@ -250,36 +251,36 @@ class ApiLogicTest {
 
     @Test
     fun candidateUrl() {
-        assertEquals("http://192.168.1.5:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("192.168.1.5", 8080))
-        assertEquals("http://[::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("::1", 8080))
-        assertEquals("http://[fe80::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("fe80::1%wlan0", 8080))
-        assertEquals("http://[::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("[::1]", 8080))
-        assertEquals("http://[fe80::1]:8080", com.lumen.tv.ui.ServerValidation.candidateUrl("[fe80::1%eth0]", 8080))
+        assertEquals("http://192.168.1.5:8080", LumenApi.candidateUrl("192.168.1.5", 8080))
+        assertEquals("http://[::1]:8080", LumenApi.candidateUrl("::1", 8080))
+        assertEquals("http://[fe80::1]:8080", LumenApi.candidateUrl("fe80::1%wlan0", 8080))
+        assertEquals("http://[::1]:8080", LumenApi.candidateUrl("[::1]", 8080))
+        assertEquals("http://[fe80::1]:8080", LumenApi.candidateUrl("[fe80::1%eth0]", 8080))
         assertEquals(
             "http://[::1]:8080/",
-            LumenApi.normalizeBaseUrl(com.lumen.tv.ui.ServerValidation.candidateUrl("::1", 8080))?.toString(),
+            LumenApi.normalizeBaseUrl(LumenApi.candidateUrl("::1", 8080))?.toString(),
         )
         assertEquals(
             "http://[fe80::1]:8080/",
-            LumenApi.normalizeBaseUrl(com.lumen.tv.ui.ServerValidation.candidateUrl("fe80::1%wlan0", 8080))?.toString(),
+            LumenApi.normalizeBaseUrl(LumenApi.candidateUrl("fe80::1%wlan0", 8080))?.toString(),
         )
-        assertTrue(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"ok"}"""))
-        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(503, """{"status":"not_ready"}"""))
-        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"status":"nope"}"""))
-        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """<html>"ok"</html>"""))
-        assertFalse(com.lumen.tv.ui.ServerValidation.acceptsHealth(200, """{"message":"ok"}"""))
+        assertTrue(LumenApi.isHealthyResponse(200, """{"status":"ok"}"""))
+        assertFalse(LumenApi.isHealthyResponse(503, """{"status":"not_ready"}"""))
+        assertFalse(LumenApi.isHealthyResponse(200, """{"status":"nope"}"""))
+        assertFalse(LumenApi.isHealthyResponse(200, """<html>"ok"</html>"""))
+        assertFalse(LumenApi.isHealthyResponse(200, """{"message":"ok"}"""))
     }
 
     @Test
     fun httpsFirstProbingAndCleartextDetection() {
         assertEquals(
             listOf("https://192.168.1.5:8080", "http://192.168.1.5:8080"),
-            com.lumen.tv.ui.ServerValidation.probeUrls("http://192.168.1.5:8080"),
+            LumenApi.probeUrls("http://192.168.1.5:8080"),
         )
         // Already-TLS candidates are never downgraded.
         assertEquals(
             listOf("https://192.168.1.5:8080"),
-            com.lumen.tv.ui.ServerValidation.probeUrls("https://192.168.1.5:8080"),
+            LumenApi.probeUrls("https://192.168.1.5:8080"),
         )
         assertTrue(LumenApi.isCleartextUrl("http://192.168.1.5:8080"))
         assertTrue(LumenApi.isCleartextUrl("192.168.1.5:8080"))

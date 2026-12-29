@@ -21,11 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -115,10 +112,6 @@ data class PairingState(
     val loading: Boolean = true,
 )
 
-sealed interface PairingEvent {
-    data object Approved : PairingEvent
-}
-
 /**
  * Device-code flow honoring server rate limits: polls are scheduled
  * `interval + 500 ms` after the previous response arrives (the server
@@ -134,9 +127,6 @@ class PairingViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(PairingState())
     val state: StateFlow<PairingState> = _state.asStateFlow()
-
-    private val _events = MutableSharedFlow<PairingEvent>(extraBufferCapacity = 1)
-    val events: SharedFlow<PairingEvent> = _events.asSharedFlow()
 
     private var pollJob: Job? = null
     private var tickerJob: Job? = null
@@ -222,11 +212,10 @@ class PairingViewModel(
         }
         while (true) {
             if (failures > 0 && _state.value.expiresInSecs <= 0) {
-                return fail("Code expired — get a new code", terminal = true)
+                return fail("Code expired — get a new code")
             }
             val res = pollAndPersist(deviceCode) ?: return fail(
                 "Could not save the pairing. Remove this TV in the admin page, then get a new code.",
-                terminal = true,
             )
             when (res) {
                 is ApiResult.Ok -> when (val poll = res.value) {
@@ -237,19 +226,17 @@ class PairingViewModel(
                         delay(pollDelayMs(interval))
                     }
                     is PairPoll.Approved -> {
-                        _events.emit(PairingEvent.Approved)
                         onApproved()
                         return
                     }
                 }
                 is ApiResult.Http -> when (res.code) {
                     ApiErrorCode.PairingExpired, ApiErrorCode.PairingLocked ->
-                        return fail("Code expired or locked — get a new code", terminal = true)
+                        return fail("Code expired or locked — get a new code")
                     ApiErrorCode.NotFound ->
                         return fail(
                             "Pairing interrupted or expired — get a new code; " +
                                 "if this TV shows as paired in the admin page, remove it there.",
-                            terminal = true,
                         )
                     ApiErrorCode.RateLimited -> {
                         delay(pollDelayMs(interval, res.retryAfterSecs ?: 60))
@@ -257,7 +244,7 @@ class PairingViewModel(
                     else -> if (res.isTransient()) {
                         backOff()
                     } else {
-                        return fail("Pairing failed. Get a new code.", terminal = true)
+                        return fail("Pairing failed. Get a new code.")
                     }
                 }
                 // Bounded by the code's expiry. An unreadable approval is followed by
@@ -289,9 +276,9 @@ class PairingViewModel(
             res
         }
 
-    private fun fail(message: String, terminal: Boolean) {
+    private fun fail(message: String) {
         pollJob?.cancel()
-        if (terminal) tickerJob?.cancel()
+        tickerJob?.cancel()
         _state.update { it.copy(statusMessage = message, reconnecting = false) }
     }
 

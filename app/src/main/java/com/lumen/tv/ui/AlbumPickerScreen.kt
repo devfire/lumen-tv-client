@@ -87,7 +87,7 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
         Spacer(Modifier.height(8.dp))
         when {
             state.error != null -> {
-                Text(state.error!!, color = MaterialTheme.colorScheme.error)
+                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
                 Button(onClick = vm::refresh, modifier = Modifier.focusRequester(retryFocus)) { Text("Retry") }
             }

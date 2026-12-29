@@ -64,11 +64,6 @@ class HttpClient(
             .addInterceptor(authInterceptor { origin })
             .build()
 
-    /**
-     * Raw response plumbing for tests and Coil; prefer [LumenApi] for parsing.
-     */
-    internal fun raw(): OkHttpClient = client
-
     companion object {
         /** Paths that carry `Authorization: Bearer`. */
         fun needsAuth(path: String): Boolean =
