@@ -8,7 +8,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # Robolectric's API-36 sandbox requires Java 21; setup-java exports it
       # as JAVA_HOME, which the Gradle daemon picks up (no committed
       # org.gradle.java.home pointing at one machine).
