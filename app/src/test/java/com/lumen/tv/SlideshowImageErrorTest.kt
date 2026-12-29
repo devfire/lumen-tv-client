@@ -553,6 +553,33 @@ class SlideshowImageErrorTest {
         assertEquals(1L, viewModel.state.value.slide!!.position)
     }
 
+    @Test
+    fun onlyVideoReplaysWhenItEnds() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        server.enqueue(me())
+        server.enqueue(videoSlide(0, total = 1))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        fun ready() {
+            server.enqueue(peek(listOf(0), total = 1))
+            viewModel.onVideoReady()
+            runCurrent()
+        }
+
+        ready()
+        viewModel.onVideoEnded()
+        assertEquals(1, viewModel.state.value.imageRetryNonce)
+
+        // Ending while paused replays on resume.
+        ready()
+        viewModel.togglePlay()
+        viewModel.onVideoEnded()
+        assertEquals(1, viewModel.state.value.imageRetryNonce)
+        viewModel.togglePlay()
+        assertEquals(2, viewModel.state.value.imageRetryNonce)
+    }
+
     @OptIn(UnstableApi::class)
     @Test
     fun classifyVideoErrorMapsHttpIoAndCodecErrors() {

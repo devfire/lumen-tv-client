@@ -97,7 +97,7 @@ data class SlideshowUiState(
     val notice: String? = null,
     val playing: Boolean = true,
     val sizeBucket: String = com.lumen.tv.data.DEFAULT_SIZE,
-    /** Bump to make the screen re-request the same image after a transient load failure. */
+    /** Bump to make the screen load the current media again: a retry after a failure, or a video replay. */
     val imageRetryNonce: Int = 0,
 )
 
@@ -194,6 +194,11 @@ class SlideshowViewModel(
      * final position instead of fetching every intermediate slide.
      */
     private fun step(delta: Long) {
+        if (_state.value.slide?.total == 1L) {
+            // Every step lands on the slide already shown; a photo just stays.
+            if (isCurrentSlideVideo()) replayVideo()
+            return
+        }
         if (tryLocalStep(delta)) {
             pendingDelta = 0 // Landed locally; any queued jump is moot.
             return
@@ -240,6 +245,13 @@ class SlideshowViewModel(
                 // Loop: consume any steps pressed while this fetch was in flight.
             }
         }
+    }
+
+    /** A new nonce makes the screen rebuild the player, which starts the current video over. */
+    private fun replayVideo() {
+        ++loadGen // A pending error retry would restart the replay.
+        cancelInFlight()
+        _state.update { it.copy(reconnecting = false, imageRetryNonce = it.imageRetryNonce + 1) }
     }
 
     private fun resetPendingNav() {
