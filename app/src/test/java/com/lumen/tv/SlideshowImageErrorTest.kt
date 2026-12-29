@@ -1,5 +1,6 @@
 package com.lumen.tv
 
+import android.graphics.ImageDecoder
 import androidx.annotation.OptIn
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.media3.common.PlaybackException
@@ -11,8 +12,8 @@ import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.SlideItem
+import com.lumen.tv.ui.MediaErrorAction
 import com.lumen.tv.ui.SlideshowViewModel
-import com.lumen.tv.ui.VideoErrorAction
 import com.lumen.tv.ui.classifyVideoError
 import com.lumen.tv.ui.prefetchUrls
 import com.lumen.tv.ui.resolveVideoUrl
@@ -47,7 +48,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Image-load errors: 409 needs_relink → banner + skip (no demotion);
- * 404 → skip; 502/5xx → retry same; only decode/OOM demotes to 720p once.
+ * other permanent 4xx → skip; 5xx → retry same, capped; only decode/OOM
+ * demotes to 720p once, without saving it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -223,21 +225,52 @@ class SlideshowImageErrorTest {
     }
 
     @Test
+    fun persistent502SkipsAfterFourRetries() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val viewModel = startAt(0)
+        val requestsBefore = server.requestCount
+
+        repeat(4) {
+            viewModel.onImageHttpError(502)
+            advanceTimeBy(60_000)
+            runCurrent()
+        }
+        assertEquals(requestsBefore, server.requestCount)
+
+        server.enqueue(slide(1))
+        viewModel.onImageHttpError(502)
+        runCurrent()
+
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+        assertTrue(viewModel.state.value.playing)
+    }
+
+    @Test
     fun decodeFailureDemotesOnceThenSkips() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val viewModel = startAt(0)
         server.enqueue(slide(0)) // refetch of current at 720p
         server.enqueue(slide(1)) // skip after second decode failure
 
-        viewModel.onImageDecodeFailure()
+        // API 28+ reports corrupt data with an IOException subclass.
+        val corrupt = ImageDecoder.DecodeException::class.java.declaredConstructors
+            .single { it.parameterCount == 3 }
+            .apply { isAccessible = true }
+            .newInstance(ImageDecoder.DecodeException.SOURCE_MALFORMED_DATA, null, null) as IOException
+        viewModel.onImageError(corrupt)
         runCurrent()
         advanceTimeBy(1_000)
         runCurrent()
 
         assertEquals("720p", viewModel.state.value.sizeBucket)
-        assertEquals("720p", store.session.first().sizeBucket)
+        assertEquals("1080p", store.session.first().sizeBucket)
         assertTrue(viewModel.state.value.notice!!.contains("Reduced image quality"))
         assertTrue(server.takeRequest().path!!.contains("size=720p"))
+
+        // An unrelated settings change must not undo the fallback.
+        store.setIntervalSecs(30)
+        runCurrent()
+        assertEquals("720p", viewModel.state.value.sizeBucket)
 
         // A second decode failure retries nothing: skip to next instead.
         viewModel.onImageDecodeFailure()
@@ -522,32 +555,32 @@ class SlideshowImageErrorTest {
     @OptIn(UnstableApi::class)
     @Test
     fun classifyVideoErrorMapsHttpIoAndCodecErrors() {
-        assertEquals(VideoErrorAction.SignOut, classifyVideoError(httpVideoError(401)))
+        assertEquals(MediaErrorAction.SignOut, classifyVideoError(httpVideoError(401)))
 
-        val notFound = classifyVideoError(httpVideoError(404)) as VideoErrorAction.Skip
-        assertFalse(notFound.relink)
-
-        val relink = classifyVideoError(httpVideoError(409)) as VideoErrorAction.Skip
+        val relink = classifyVideoError(httpVideoError(409)) as MediaErrorAction.Skip
         assertTrue(relink.relink)
 
-        val tooLarge = classifyVideoError(httpVideoError(413)) as VideoErrorAction.Skip
-        assertFalse(tooLarge.relink)
-
-        assertEquals(VideoErrorAction.Retry, classifyVideoError(httpVideoError(502)))
+        for (status in listOf(400, 403, 404, 410, 413)) {
+            val skip = classifyVideoError(httpVideoError(status)) as MediaErrorAction.Skip
+            assertFalse(skip.relink)
+        }
+        for (status in listOf(408, 429, 502)) {
+            assertEquals(MediaErrorAction.Retry(capped = true), classifyVideoError(httpVideoError(status)))
+        }
         assertEquals(
-            VideoErrorAction.Retry,
+            MediaErrorAction.Retry(capped = false),
             classifyVideoError(
                 PlaybackException("io", IOException("reset"), PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED),
             ),
         )
         assertEquals(
-            VideoErrorAction.Retry,
+            MediaErrorAction.Retry(capped = false),
             classifyVideoError(PlaybackException("stall", null, PlaybackException.ERROR_CODE_TIMEOUT)),
         )
 
         val codec = classifyVideoError(
             PlaybackException("codec", null, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED),
-        ) as VideoErrorAction.Skip
+        ) as MediaErrorAction.Skip
         assertFalse(codec.relink)
     }
 

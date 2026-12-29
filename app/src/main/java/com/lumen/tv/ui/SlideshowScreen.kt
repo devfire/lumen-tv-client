@@ -37,7 +37,6 @@ import androidx.tv.material3.Button
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import coil3.SingletonImageLoader
-import coil3.network.HttpException
 import com.lumen.tv.LumenApp
 import com.lumen.tv.data.ImageRequests
 import com.lumen.tv.data.LumenApi
@@ -190,6 +189,10 @@ fun SlideshowScreen(
         }
     }
 
+    LaunchedEffect(slide) {
+        if (slide != null && request == null && videoUrl == null) vm.onSlideUnresolvable()
+    }
+
     val hasSlide = slide != null && (request != null || videoUrl != null)
     LaunchedEffect(state.empty, state.notice != null, hasSlide) {
         centerKeyTracker.reset()
@@ -295,15 +298,7 @@ fun SlideshowScreen(
                     retryNonce = state.imageRetryNonce,
                     imageLoader = imageLoader,
                     onSuccess = { vm.onImageRendered() },
-                    onError = { err ->
-                        // Only genuine decode/memory failures may demote quality;
-                        // HTTP errors branch on status, I/O errors retry the same image.
-                        when (val t = err.result.throwable) {
-                            is HttpException -> vm.onImageHttpError(t.response.code)
-                            is java.io.IOException -> vm.onImageNetworkError()
-                            else -> vm.onImageDecodeFailure()
-                        }
-                    },
+                    onError = { vm.onImageError(it.result.throwable) },
                 )
             }
             // Overlay: position + capture date/location.
@@ -367,7 +362,7 @@ fun SlideshowScreen(
                 }
             }
         } else {
-            Centered(if (state.reconnecting) "Reconnecting…" else "Loading…")
+            Centered(state.notice ?: if (state.reconnecting) "Reconnecting…" else "Loading…")
         }
     }
 }
