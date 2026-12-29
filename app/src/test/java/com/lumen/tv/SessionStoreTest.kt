@@ -298,4 +298,29 @@ class SessionStoreTest {
         assertNull(s.cachedToken)
         storeScope.cancel()
     }
+
+    @Test
+    fun videoResumeSurvivesRestartAndClearsOnSignOut() = runTest {
+        val file = File(tmp.root, "resume-${System.nanoTime()}.preferences_pb")
+        val crypto = testTokenCrypto()
+        val s1 = store(file, crypto)
+        s1.setPairing("tok", 1, "TV")
+        assertEquals(0L, s1.videoResumeMs(7L))
+        s1.setVideoResumeMs(7L, 12_000L)
+        assertEquals(12_000L, s1.videoResumeMs(7L))
+        s1.setVideoResumeMs(7L, 0L)
+        assertEquals(0L, s1.videoResumeMs(7L))
+        s1.setVideoResumeMs(8L, 34_000L)
+        s1.clearToken()
+        assertEquals(0L, s1.videoResumeMs(8L))
+        storeScope.cancel()
+
+        // A new store over the same file sees what was persisted before the cancel.
+        val s2 = store(file, crypto)
+        s2.setVideoResumeMs(9L, 56_000L)
+        storeScope.cancel()
+        val s3 = store(file, crypto)
+        assertEquals(56_000L, s3.videoResumeMs(9L))
+        storeScope.cancel()
+    }
 }

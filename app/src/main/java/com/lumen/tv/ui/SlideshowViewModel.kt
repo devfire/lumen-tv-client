@@ -101,6 +101,8 @@ data class SlideshowUiState(
     val imageRetryNonce: Int = 0,
     /** Bump to restart the current video from the beginning (replay, not a retry). */
     val videoReplayNonce: Int = 0,
+    /** Where the current video starts (persisted across restarts); 0 for photos and fresh videos. */
+    val videoResumeMs: Long = 0,
 )
 
 /** Server caps peek at [MAX_PEEK_N]; the window keeps that many ahead. */
@@ -170,6 +172,9 @@ class SlideshowViewModel(
 
     /** Local slide window; main-thread only (fills switch to IO for the peek call alone). */
     private val slideWindow = SlideWindow(WINDOW_MAX)
+
+    /** Video resume positions seen this lifetime, ahead of the persisted ones. Main-thread only. */
+    private val videoResumes = mutableMapOf<Long, Long>()
 
     /** Dispose prefetches for slides that are no longer in the window (all of them on sign-out/clear). */
     private fun cancelStalePrefetches() = cancelPrefetch(slideWindow.keys())
@@ -266,7 +271,7 @@ class SlideshowViewModel(
     private fun replayVideo() {
         ++loadGen // A pending error retry would restart the replay.
         cancelInFlight()
-        _state.update { it.copy(reconnecting = false, videoReplayNonce = it.videoReplayNonce + 1) }
+        _state.update { it.copy(reconnecting = false, videoReplayNonce = it.videoReplayNonce + 1, videoResumeMs = 0) }
     }
 
     private fun resetPendingNav() {
@@ -314,12 +319,28 @@ class SlideshowViewModel(
     fun onVideoEnded() {
         val slide = _state.value.slide ?: return
         if (slide.total == 0L) return
+        // A finished video starts over next time, never at its end.
+        videoResumes.remove(slide.item.id)
+        viewModelScope.launch { withContext(io) { sessionStore.setVideoResumeMs(slide.item.id, 0) } }
+        _state.update { it.copy(videoResumeMs = 0) }
         if (_state.value.playing) {
             videoEnded = false
             next()
         } else {
             videoEnded = true
         }
+    }
+
+    /**
+     * The player reports where the video is when it is released (stop, slide
+     * change), so any later show of it — even after a restart — resumes there.
+     * Only the current slide's report counts; a dispose firing after advancing
+     * would otherwise overwrite the new slide's position with the old one's.
+     */
+    fun onVideoPosition(slideId: Long, ms: Long) {
+        if (_state.value.slide?.item?.id != slideId) return
+        if (ms > 0) videoResumes[slideId] = ms else videoResumes.remove(slideId)
+        viewModelScope.launch { withContext(io) { sessionStore.setVideoResumeMs(slideId, ms) } }
     }
 
     private fun markSlideReady(slide: Slide) {
@@ -458,6 +479,12 @@ class SlideshowViewModel(
             if (res is ApiResult.Ok) {
                 failures = 0
                 rememberSlide(res.value)
+                val resumeMs = if (isVideoSlide(res.value)) {
+                    videoResumes[res.value.item.id]
+                        ?: withContext(io) { sessionStore.videoResumeMs(res.value.item.id) }
+                } else {
+                    0L
+                }
                 _state.update {
                     it.copy(
                         slide = res.value,
@@ -465,6 +492,7 @@ class SlideshowViewModel(
                         reconnecting = false,
                         empty = res.value.total == 0L,
                         error = null,
+                        videoResumeMs = resumeMs,
                     )
                 }
                 return
@@ -519,7 +547,14 @@ class SlideshowViewModel(
         failures = 0
         rememberSlide(slide)
         _state.update {
-            it.copy(slide = slide, loading = true, reconnecting = false, empty = false, error = null)
+            it.copy(
+                slide = slide,
+                loading = true,
+                reconnecting = false,
+                empty = false,
+                error = null,
+                videoResumeMs = videoResumes[slide.item.id] ?: 0L,
+            )
         }
         return true
     }

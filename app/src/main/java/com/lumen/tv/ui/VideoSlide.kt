@@ -50,8 +50,11 @@ private const val STUCK_BUFFERING_TIMEOUT_MS = 90_000
  * Home stops the activity without disposing the composition, so releasing on
  * stop is what ends audio, streaming and decoding. Coming back resumes at the
  * same position. So does an error retry ([retryNonce]: the position saved
- * when the failed player was released carries over); only a replay
- * ([replayNonce]) or a different slide starts from the beginning.
+ * when the failed player was released carries over). A first show starts at
+ * [initialResumeMs] (the persisted position, so a restart resumes too); only
+ * a replay ([replayNonce], which the caller resets to 0) or a different slide
+ * starts from the beginning. On release the position is reported through
+ * [onPosition] — except after the video ended, which restarts from zero.
  *
  * [onFocusLost] reports that another app took audio focus for good, which
  * pauses the player behind the caller's back.
@@ -71,6 +74,8 @@ internal fun VideoSlide(
     onEnded: () -> Unit,
     onError: (PlaybackException) -> Unit,
     onFocusLost: () -> Unit,
+    initialResumeMs: Long = 0L,
+    onPosition: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val currentPlaying by rememberUpdatedState(playing)
@@ -80,7 +85,8 @@ internal fun VideoSlide(
     val currentOnFocusLost by rememberUpdatedState(onFocusLost)
     var firstFrameRendered by remember(slideId, videoUrl, retryNonce, replayNonce) { mutableStateOf(false) }
     // Not keyed on retryNonce: a retry keeps the position saved on release below.
-    var resumeMs by remember(slideId, videoUrl, replayNonce) { mutableLongStateOf(0L) }
+    var resumeMs by remember(slideId, videoUrl, replayNonce) { mutableLongStateOf(initialResumeMs) }
+    var ended by remember(slideId, videoUrl, replayNonce) { mutableStateOf(false) }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
 
     LifecycleStartEffect(slideId, videoUrl, retryNonce, replayNonce) {
@@ -103,7 +109,10 @@ internal fun VideoSlide(
                             currentOnReady()
                         }
                     }
-                    Player.STATE_ENDED -> currentOnEnded()
+                    Player.STATE_ENDED -> {
+                        ended = true
+                        currentOnEnded()
+                    }
                 }
             }
 
@@ -124,6 +133,8 @@ internal fun VideoSlide(
         player = started
         onStopOrDispose {
             resumeMs = started.currentPosition
+            // A finished video must not resurrect its end position on the next show.
+            if (!ended) onPosition(resumeMs)
             firstFrameRendered = false
             started.removeListener(listener)
             started.release()

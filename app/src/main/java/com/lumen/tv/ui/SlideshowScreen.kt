@@ -357,6 +357,8 @@ fun SlideshowScreen(
                     onEnded = vm::onVideoEnded,
                     onError = vm::onVideoError,
                     onFocusLost = vm::pause,
+                    initialResumeMs = state.videoResumeMs,
+                    onPosition = { vm.onVideoPosition(slide.item.id, it) },
                 )
             } else if (request != null) {
                 PhotoSlide(

@@ -1050,4 +1050,35 @@ class SlideshowImageErrorTest {
 
         assertEquals((7L..14L).toSet(), disposed.toSet())
     }
+
+    @Test
+    fun videoResumePersistsAcrossRestartAndClearsOnEnd() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setVideoResumeMs(0L, 12_000L)
+        server.enqueue(me())
+        server.enqueue(videoSlide(0))
+        val viewModel = vm()
+        viewModel.start()
+        runCurrent()
+        // A persisted position is where the video starts (restart-resume).
+        assertEquals(12_000L, viewModel.state.value.videoResumeMs)
+
+        // The player reports where it left off on release; that persists.
+        viewModel.onVideoPosition(0L, 42_000L)
+        runCurrent()
+        assertEquals(42_000L, store.videoResumeMs(0L))
+
+        // Ending clears it, so the video starts over next time.
+        server.enqueue(videoSlide(1))
+        viewModel.onVideoEnded()
+        runCurrent()
+        assertEquals(0L, store.videoResumeMs(0L))
+        assertEquals(0L, viewModel.state.value.videoResumeMs)
+        assertEquals(1L, viewModel.state.value.slide!!.position)
+
+        // A late report from the previous slide cannot resurrect it.
+        viewModel.onVideoPosition(0L, 99_000L)
+        runCurrent()
+        assertEquals(0L, store.videoResumeMs(0L))
+    }
 }

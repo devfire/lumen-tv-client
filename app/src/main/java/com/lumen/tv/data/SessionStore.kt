@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -37,6 +38,9 @@ const val MAX_INTERVAL_SECS = 120
 const val DEFAULT_INTERVAL_SECS = MIN_INTERVAL_SECS
 
 fun clampIntervalSecs(secs: Int): Int = secs.coerceIn(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS)
+
+/** Prefix of the per-media video resume keys (one `longPreferencesKey` per media id). */
+private const val VIDEO_RESUME_PREFIX = "video_resume_"
 
 data class Session(
     val serverUrl: String = "",
@@ -216,6 +220,23 @@ class SessionStore(
         store.edit { it[Keys.AlbumSort] = sort }
     }
 
+    /** Where a video was left off (ms), so a restart resumes it; 0 when never started or finished. */
+    suspend fun videoResumeMs(mediaId: Long): Long =
+        store.data.first()[longPreferencesKey(VIDEO_RESUME_PREFIX + mediaId)] ?: 0L
+
+    /** Non-positive clears the entry (a finished or never-started video starts over). */
+    suspend fun setVideoResumeMs(mediaId: Long, ms: Long) {
+        val key = longPreferencesKey(VIDEO_RESUME_PREFIX + mediaId)
+        store.edit { if (ms > 0) it[key] = ms else it.remove(key) }
+    }
+
+    /** Resume positions name media of one server pairing only; sign-out must not leak them. */
+    private fun MutablePreferences.removeVideoResumes() {
+        asMap().keys.map { it.name }
+            .filter { it.startsWith(VIDEO_RESUME_PREFIX) }
+            .forEach { remove(longPreferencesKey(it)) }
+    }
+
     suspend fun setSizeBucket(bucket: SizeBucket) {
         store.edit { it[Keys.SizeBucket] = bucket.wire }
     }
@@ -240,6 +261,7 @@ class SessionStore(
                 it.remove(Keys.LegacyDeviceToken)
                 it.remove(Keys.DeviceId)
                 it.remove(Keys.DeviceName)
+                it.removeVideoResumes()
             }
         }
         cachedServerOrigin = LumenApi.normalizeBaseUrl(serverUrl)
@@ -260,6 +282,7 @@ class SessionStore(
             it.remove(Keys.LegacyDeviceToken)
             it.remove(Keys.DeviceId)
             it.remove(Keys.DeviceName)
+            it.removeVideoResumes()
         }
         cachedToken = null
         synchronized(tokenLock) {
