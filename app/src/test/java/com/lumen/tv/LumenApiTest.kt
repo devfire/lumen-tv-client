@@ -245,7 +245,7 @@ class LumenApiTest {
         server.enqueue(
             json(
                 """{"albums":[{"id":7,"account_id":2,"title":"Holidays","item_count":12,
-                   |"provider_item_count":15,"cover_image_url":"/v1/media/3/image?size=720p","future":1},
+                   |"provider_item_count":15,"cover_image_url":"/v1/media/3/image?size=720p","created_at":1700000000000,"future":1},
                    |{"id":8,"account_id":2,"title":null,"item_count":0,"provider_item_count":0,"cover_image_url":null}]}""".trimMargin(),
             ),
         )
@@ -254,7 +254,10 @@ class LumenApiTest {
         assertEquals("Holidays", albums[0].title)
         assertEquals(12L, albums[0].item_count)
         assertEquals("/v1/media/3/image?size=720p", albums[0].cover_image_url)
+        assertEquals(1700000000000L, albums[0].created_at)
         assertNull(albums[1].title)
+        // Older servers omit created_at: defaults to 0 instead of failing decode.
+        assertEquals(0L, albums[1].created_at)
         assertEquals("/v1/albums", server.takeRequest().path)
     }
 

@@ -32,6 +32,8 @@ data class Session(
     val albumId: Long? = null,
     val sizeBucket: String = DEFAULT_SIZE,
     val intervalSecs: Int = 5,
+    /** Album picker sort order (`AlbumSort` name); unknown → title order. */
+    val albumSort: String = "Title",
 )
 
 /**
@@ -71,6 +73,7 @@ class SessionStore(
             albumId = p[Keys.AlbumId],
             sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
             intervalSecs = p[Keys.IntervalSecs] ?: 5,
+            albumSort = p[Keys.AlbumSort] ?: "Title",
         )
     }
 
@@ -150,6 +153,10 @@ class SessionStore(
     }
 
 
+    suspend fun setAlbumSort(sort: String) {
+        store.edit { it[Keys.AlbumSort] = sort }
+    }
+
     suspend fun setSizeBucket(bucket: String) {
         store.edit { it[Keys.SizeBucket] = bucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE }
     }
@@ -176,6 +183,7 @@ class SessionStore(
         val AlbumId = longPreferencesKey("album_id")
         val SizeBucket = stringPreferencesKey("size_bucket")
         val IntervalSecs = intPreferencesKey("interval_secs")
+        val AlbumSort = stringPreferencesKey("album_sort")
     }
 }
 

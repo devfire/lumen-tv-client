@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -69,7 +70,11 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Pick an album", style = MaterialTheme.typography.headlineMedium)
-            Button(onClick = onOpenSettings) { Text("Settings") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = vm::cycleSort) { Text("Sort: ${state.sort.label}") }
+                Spacer(Modifier.width(12.dp))
+                Button(onClick = onOpenSettings) { Text("Settings") }
+            }
         }
         Spacer(Modifier.height(8.dp))
         when {
@@ -82,6 +87,7 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
             state.reconnecting && state.albums.isEmpty() -> Text("Reconnecting…")
             else -> {
                 if (state.reconnecting) Text("Reconnecting…")
+                val sortedAlbums = remember(state.albums, state.sort) { sortAlbums(state.albums, state.sort) }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(vertical = 16.dp),
@@ -99,7 +105,7 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                             onClick = { vm.pick(null, "All photos") },
                         )
                     }
-                    items(state.albums, key = { it.id }) { album ->
+                    items(sortedAlbums, key = { it.id }) { album ->
                         AlbumCard(
                             title = album.displayTitle,
                             subtitle = "${album.item_count} photos",

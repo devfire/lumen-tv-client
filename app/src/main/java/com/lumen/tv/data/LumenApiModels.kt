@@ -142,6 +142,11 @@ data class Album(
     val provider_item_count: Long = 0,
     /** `/v1/media/{id}/image?size=720p` when the album has eligible photos. */
     val cover_image_url: String? = null,
+    /**
+     * Ms since epoch when the server first saw this album (providers send
+     * no album creation date). `0` from servers predating the field.
+     */
+    val created_at: Long = 0,
 )
 
 @Serializable
