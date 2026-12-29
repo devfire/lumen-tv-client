@@ -116,6 +116,33 @@ internal fun prefetchUrls(entries: List<PeekEntry>, api: LumenApi): List<String>
     entries.mapNotNull { entry -> api.resolve(entry.item.image_url) }
 
 /**
+ * Tracks in-flight Coil prefetches by slideshow position so the ViewModel
+ * can dispose the ones that left its window. Prefetches, the visible photo
+ * and API calls share one OkHttp dispatcher (5 per host); undisposed stale
+ * prefetches starve the photo being displayed when the user skips ahead.
+ */
+internal class PrefetchTracker {
+    private val cancels = LinkedHashMap<Long, () -> Unit>()
+
+    @Synchronized
+    fun track(position: Long, cancel: () -> Unit) {
+        cancels.put(position, cancel)?.invoke()
+    }
+
+    @Synchronized
+    fun cancelOutside(keep: Set<Long>) {
+        val iter = cancels.entries.iterator()
+        while (iter.hasNext()) {
+            val entry = iter.next()
+            if (entry.key !in keep) {
+                entry.value.invoke()
+                iter.remove()
+            }
+        }
+    }
+}
+
+/**
  * Fullscreen playback. The advance countdown starts in `onSuccess` (never on
  * a fixed tick); any D-pad key cancels in-flight peek/prefetch via the VM.
  *
@@ -147,17 +174,21 @@ fun SlideshowScreen(
         (context.applicationContext as LumenApp).videoDataSourceFactory
     }
 
-    val prefetch: (List<PeekEntry>, String) -> Unit = remember(api, screenW, screenH) {
-        { entries, _ ->
-            prefetchUrls(entries, api).forEach { url ->
-                imageLoader.enqueue(
-                    ImageRequests.prefetch(
-                        context,
-                        url,
-                        screenW,
-                        screenH,
-                    ),
-                )
+    val prefetchTracker = remember { PrefetchTracker() }
+    val prefetch: (List<PeekEntry>) -> Unit = remember(api, screenW, screenH) {
+        { entries ->
+            entries.forEach { entry ->
+                api.resolve(entry.item.image_url)?.let { url ->
+                    val disposable = imageLoader.enqueue(
+                        ImageRequests.prefetch(
+                            context,
+                            url,
+                            screenW,
+                            screenH,
+                        ),
+                    )
+                    prefetchTracker.track(entry.position) { disposable.dispose() }
+                }
             }
         }
     }
@@ -169,6 +200,7 @@ fun SlideshowScreen(
             albumId,
             startPosition,
             prefetch,
+            prefetchTracker::cancelOutside,
             onUnauthorized,
             canRender4k = supports4k(screenW),
         ),

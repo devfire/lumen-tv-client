@@ -15,6 +15,7 @@ import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.MediaErrorAction
 import com.lumen.tv.ui.SlideshowViewModel
 import com.lumen.tv.ui.classifyVideoError
+import com.lumen.tv.ui.PrefetchTracker
 import com.lumen.tv.ui.prefetchUrls
 import com.lumen.tv.ui.resolveVideoUrl
 import java.io.File
@@ -1011,5 +1012,51 @@ class SlideshowImageErrorTest {
             urls,
         )
         assertTrue(urls.none { it.contains("/video") })
+    }
+
+    @Test
+    fun prefetchesOutsideWindowAreDisposedOnNavigation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val tracker = PrefetchTracker()
+        val disposed = mutableListOf<Long>()
+        val api = LumenApi(server.url("/"), directOkHttpClient())
+        val viewModel = SlideshowViewModel(
+            api,
+            store,
+            startPosition = 15,
+            io = Dispatchers.Main,
+            prefetch = { entries ->
+                entries.forEach { tracker.track(it.position) { disposed.add(it.position) } }
+            },
+            cancelPrefetch = tracker::cancelOutside,
+            onUnauthorized = {},
+        )
+        server.enqueue(me())
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody(
+                    """{"position":15,"total":30,
+                      |"item":{"id":15,"taken_at":1,"tz_offset":0,
+                      |"image_url":"/v1/media/15/image?size=1080p"}}""".trimMargin(),
+                ),
+        )
+        server.enqueue(peek((16L..23L).toList(), total = 30))
+        server.enqueue(peek((7L..14L).toList(), total = 30))
+        viewModel.start()
+        runCurrent()
+        assertEquals(15L, viewModel.state.value.slide!!.position)
+        viewModel.onImageRendered()
+        runCurrent()
+
+        // Walk to 23, render (fills 24.. and trims the window), step once more.
+        repeat(8) { viewModel.next() }
+        assertEquals(23L, viewModel.state.value.slide!!.position)
+        server.enqueue(peek(listOf(24L, 25L, 26L, 27L, 28L, 29L, 0L, 1L), total = 30))
+        viewModel.onImageRendered()
+        runCurrent()
+        viewModel.next()
+
+        assertEquals((7L..14L).toSet(), disposed.toSet())
     }
 }

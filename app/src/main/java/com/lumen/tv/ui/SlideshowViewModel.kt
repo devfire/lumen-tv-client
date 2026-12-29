@@ -119,7 +119,9 @@ private fun List<MeAccount>.anyNeedsRelink() = any { it.accountStatus() == Accou
  * failure (never on HTTP errors) and only for this ViewModel's lifetime.
  *
  * [prefetch] is injected (Screen wires Coil): keeps this ViewModel
- * context-free and unit-testable.
+ * context-free and unit-testable. [cancelPrefetch] drops the Coil
+ * prefetches whose positions left the window, so stale downloads cannot
+ * starve the visible photo and API calls on the shared dispatcher.
  *
  * Navigation is windowed: peeked/visited slides are kept in a small
  * position-keyed window (bounded by [WINDOW_MAX], tagged with the size
@@ -132,7 +134,8 @@ class SlideshowViewModel(
     private val albumId: Long? = null,
     /** When set, open on this slideshow position instead of the stored resume point. */
     private val startPosition: Long? = null,
-    private val prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
+    private val prefetch: (List<PeekEntry>) -> Unit = {},
+    private val cancelPrefetch: (Set<Long>) -> Unit = { _ -> },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onUnauthorized: () -> Unit = {},
     /** False on render surfaces no wider than 1080p: a stored 4k bucket is capped, never requested. */
@@ -167,6 +170,11 @@ class SlideshowViewModel(
 
     /** Local slide window, keyed by position; guarded by its own lock (fills run on [io]). */
     private val window = LinkedHashMap<Long, Slide>()
+
+    private fun windowKeys(): Set<Long> = synchronized(window) { window.keys.toSet() }
+
+    /** Dispose prefetches for slides that are no longer in the window (all of them on sign-out/clear). */
+    private fun cancelStalePrefetches() = cancelPrefetch(windowKeys())
     private var windowTotal: Long? = null
     private var windowBucket: String? = null
 
@@ -591,35 +599,43 @@ class SlideshowViewModel(
      */
     private fun launchWindowFill(position: Long) {
         prefetchJob?.cancel()
+        cancelStalePrefetches()
         val bucket = _state.value.sizeBucket
         val gen = loadGen
         val total = _state.value.slide?.total ?: 0L
+        if (total <= 1L) return
         prefetchJob = viewModelScope.launch(io) {
-            when (val peek = api.peek(position, WINDOW_AHEAD, bucket, albumId)) {
-                is ApiResult.Ok -> if (gen == loadGen) {
-                    addToWindow(peek.value.items, peek.value.total, bucket)
-                    prefetch(peek.value.items, bucket)
+            // Peek only for neighbours the window does not already hold.
+            if (windowMissing(position, total, bucket, dir = 1, count = minOf(WINDOW_AHEAD.toLong(), total - 1))) {
+                when (val peek = api.peek(position, WINDOW_AHEAD, bucket, albumId)) {
+                    is ApiResult.Ok -> if (gen == loadGen) {
+                        addToWindow(peek.value.items, peek.value.total, bucket)
+                        prefetch(peek.value.items)
+                    }
+                    else -> Unit // Swallowed: never blocks the current slide.
                 }
-                else -> Unit // Swallowed: never blocks the current slide.
             }
-            if (gen != loadGen || total <= 1L) return@launch
+            if (gen != loadGen) return@launch
             val behindCount = minOf(WINDOW_BEHIND.toLong(), total - 1).toInt()
-            val missingBehind = synchronized(window) {
-                (1..behindCount).any { (position - it.toLong()).mod(total) !in window }
-            }
-            if (!missingBehind) return@launch
+            if (!windowMissing(position, total, bucket, dir = -1, count = behindCount.toLong())) return@launch
             // peek(anchor) returns the entries after anchor, so anchoring
             // behindCount+1 back yields exactly the behindCount predecessors.
             val anchor = (position - behindCount.toLong() - 1L).mod(total)
             when (val peek = api.peek(anchor, behindCount, bucket, albumId)) {
                 is ApiResult.Ok -> if (gen == loadGen) {
                     addToWindow(peek.value.items, peek.value.total, bucket)
-                    prefetch(peek.value.items, bucket)
+                    prefetch(peek.value.items)
                 }
                 else -> Unit
             }
         }
     }
+
+    /** True when the window has no usable entries or misses a neighbour of [position] in direction [dir]. */
+    private fun windowMissing(position: Long, total: Long, bucket: String, dir: Long, count: Long): Boolean =
+        synchronized(window) {
+            windowBucket != bucket || (1..count).any { (position + dir * it).mod(total) !in window }
+        }
 
     private fun isVideoSlide(slide: Slide?): Boolean =
         resolveVideoUrl(slide?.item, api) != null
@@ -767,6 +783,7 @@ class SlideshowViewModel(
         signedOut = true
         loadGen++
         cancelInFlight()
+        cancelPrefetch(emptySet())
         resetPendingNav()
         viewModelScope.launch {
             withContext(io) { sessionStore.clearToken() }
@@ -781,6 +798,12 @@ class SlideshowViewModel(
         prefetchJob?.cancel()
         skipJob?.cancel()
         jumpJob?.cancel()
+        cancelStalePrefetches()
+    }
+
+    override fun onCleared() {
+        cancelPrefetch(emptySet())
+        super.onCleared()
     }
 
     companion object {
@@ -789,7 +812,8 @@ class SlideshowViewModel(
             store: SessionStore,
             albumId: Long? = null,
             startPosition: Long? = null,
-            prefetch: (List<PeekEntry>, String) -> Unit = { _, _ -> },
+            prefetch: (List<PeekEntry>) -> Unit = {},
+            cancelPrefetch: (Set<Long>) -> Unit = { _ -> },
             onUnauthorized: () -> Unit,
             canRender4k: Boolean = true,
         ): ViewModelProvider.Factory = viewModelFactory {
@@ -800,6 +824,7 @@ class SlideshowViewModel(
                     albumId,
                     startPosition,
                     prefetch,
+                    cancelPrefetch,
                     onUnauthorized = onUnauthorized,
                     canRender4k = canRender4k,
                 )
