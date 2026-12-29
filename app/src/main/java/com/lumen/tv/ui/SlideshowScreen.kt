@@ -200,7 +200,7 @@ fun SlideshowScreen(
     val videoUrl = remember(slide?.item?.id, slide?.item?.kind, slide?.item?.video_url, api) {
         resolveVideoUrl(slide?.item, api)
     }
-    val request = remember(slide?.item?.image_url, state.sizeBucket, state.imageRetryNonce, screenW, screenH) {
+    val request = remember(slide?.item?.image_url, state.sizeBucket, screenW, screenH) {
         slide?.let { s ->
             api.resolve(s.item.image_url)?.let { url ->
                 ImageRequests.display(context, url, screenW, screenH)
@@ -307,12 +307,10 @@ fun SlideshowScreen(
                     onError = vm::onVideoError,
                 )
             } else if (request != null) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = "Slideshow photo",
-                    modifier = Modifier.fillMaxSize(),
+                PhotoSlide(
+                    request = request,
+                    retryNonce = state.imageRetryNonce,
                     imageLoader = imageLoader,
-                    contentScale = ContentScale.Fit,
                     onSuccess = { vm.onImageRendered() },
                     onError = { err ->
                         // Only genuine decode/memory failures may demote quality;

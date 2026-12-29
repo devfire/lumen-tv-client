@@ -610,8 +610,8 @@ class SlideshowViewModel(
     /**
      * Transient image-load failure (5xx/IOException): keep the current slide
      * and re-request the *same* image with capped backoff — bumping
-     * [SlideshowUiState.imageRetryNonce] makes the screen rebuild its Coil
-     * request. Never advances, never demotes quality.
+     * [SlideshowUiState.imageRetryNonce] makes the screen load it again (see
+     * [PhotoSlide]). Never advances, never demotes quality.
      */
     private fun retrySameImage() {
         val gen = ++loadGen
