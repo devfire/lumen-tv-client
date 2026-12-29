@@ -60,6 +60,8 @@ android {
     }
 
     compileOptions {
+        // java.time needs API 26; desugaring backports it to minSdk 24.
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -84,6 +86,8 @@ android {
 // Context7 docs, constrained to compileSdk 36 (see the note in
 // `dependencies` below).
 dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     // Newest versions that build against compileSdk 36 (verified via AAR
     // `minCompileSdk` metadata + the AGP check): Compose 1.12, OkHttp 5.5.1
     // and Coil 3.7.0 already require the unpublished SDK 37.

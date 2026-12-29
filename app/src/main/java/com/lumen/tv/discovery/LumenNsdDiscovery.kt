@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.Executor
@@ -172,6 +173,7 @@ class LumenNsdDiscovery(
         }
     }
 
+    @RequiresApi(34)
     private suspend fun resolveModern(manager: NsdManager, info: NsdServiceInfo) {
         suspendCancellableCoroutine { cont ->
             val executor = Executor { it.run() }
