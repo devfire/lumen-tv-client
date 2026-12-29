@@ -112,6 +112,12 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
             Button(onClick = vm::signOut) { Text("Sign out (clear token)") }
         }
 
+        Text(
+            "Sign-out and re-pairing revoke this TV's token on the server when possible. " +
+                "On an older server the token stays valid until this TV is removed in the server admin page.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+
         Text("Lumen TV ${BuildConfig.VERSION_NAME}")
     }
 }

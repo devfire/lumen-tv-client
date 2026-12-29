@@ -214,6 +214,7 @@ class SettingsViewModel(
         val pendingUrl = _state.value.pendingMigrationUrl ?: return
         viewModelScope.launch {
             _state.update { it.copy(saving = true, error = null) }
+            revokeBestEffort()
             applySettings(pendingUrl, clearToken = true)
             _state.update { it.copy(saving = false, pendingMigrationUrl = null) }
             onSignedOut()
@@ -246,8 +247,22 @@ class SettingsViewModel(
 
     fun signOut() {
         viewModelScope.launch {
+            revokeBestEffort()
             sessionStore.clearToken()
             onSignedOut()
+        }
+    }
+
+    /**
+     * Best-effort self-revoke on the paired server (`DELETE /v1/me`) while the
+     * token is still cached: clearing only the local copy would leave the
+     * bearer token valid server-side. Any failure (old server without the
+     * endpoint, offline) is ignored — the local token is still cleared.
+     */
+    private suspend fun revokeBestEffort() {
+        val serverUrl = withContext(io) { sessionStore.session.first().serverUrl }
+        if (serverUrl.isNotEmpty()) {
+            withContext(io) { apiFor(serverUrl)?.deleteMe() }
         }
     }
 

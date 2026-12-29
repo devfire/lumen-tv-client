@@ -69,6 +69,15 @@ class LumenApi(
 
     suspend fun me(): ApiResult<Me> = getJson("/v1/me")
 
+    /**
+     * Self-revoke (`DELETE /v1/me`): the server deletes this TV's pairing, so
+     * its token stops working at once. 204, no body. Best-effort on sign-out.
+     */
+    suspend fun deleteMe(): ApiResult<Unit> =
+        deleteRaw("/v1/me").flatMap { code, body ->
+            if (code == 204) ApiResult.Ok(Unit) else errorResult(code, null, body)
+        }
+
     suspend fun albums(): ApiResult<Albums> = getJson("/v1/albums")
 
     suspend fun slideNext(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
@@ -133,6 +142,16 @@ class LumenApi(
             .post(json.toRequestBody(JsonMediaType))
             .build()
         return execute(req)
+    }
+
+    private suspend fun deleteRaw(path: String): ApiResult<Pair<Int, String>> {
+        val req = Request.Builder().url(url(path)).delete().build()
+        return when (val raw = executeRaw(req, MAX_HEALTH_RESPONSE_BYTES)) {
+            is ApiResult.Ok -> ApiResult.Ok(raw.value.code to raw.value.body)
+            is ApiResult.Http -> raw
+            is ApiResult.Network -> raw
+            is ApiResult.Malformed -> raw
+        }
     }
 
     private suspend fun getRaw(path: String, maxBytes: Long = MAX_HEALTH_RESPONSE_BYTES): ApiResult<Pair<Int, String>> {

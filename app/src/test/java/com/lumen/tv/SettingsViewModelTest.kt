@@ -124,6 +124,7 @@ class SettingsViewModelTest {
         store.setServerUrl(pairedServer.url("/").toString())
         store.setPairing("secret-tok", 1L, "Den TV")
         newServer.enqueue(json("""{"status":"ok"}"""))
+        pairedServer.enqueue(MockResponse().setResponseCode(204)) // Best-effort revoke on re-pair.
 
         var signedOut = false
         val vm = createVm(onSignedOut = { signedOut = true })
@@ -298,5 +299,27 @@ class SettingsViewModelTest {
         val session = store.session.first()
         assertEquals(baseUrl, session.serverUrl)
         assertEquals(5, session.intervalSecs)
+    }
+
+    @Test
+    fun signOutRevokesTokenOnServerBeforeClearingLocally() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        store.setServerUrl(pairedServer.url("/").toString())
+        store.setPairing("secret-tok", 1L, "Den TV")
+        pairedServer.enqueue(MockResponse().setResponseCode(204))
+
+        var signedOut = false
+        val vm = createVm(onSignedOut = { signedOut = true })
+        runCurrent()
+
+        vm.signOut()
+        runCurrent()
+
+        val req = pairedServer.takeRequest()
+        assertEquals("DELETE", req.method)
+        assertEquals("/v1/me", req.path)
+        assertEquals("Bearer secret-tok", req.getHeader("Authorization"))
+        assertNull(store.cachedToken)
+        assertTrue(signedOut)
     }
 }
