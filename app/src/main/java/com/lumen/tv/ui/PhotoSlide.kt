@@ -22,11 +22,12 @@ internal fun PhotoSlide(
     imageLoader: ImageLoader,
     onSuccess: (AsyncImagePainter.State.Success) -> Unit,
     onError: (AsyncImagePainter.State.Error) -> Unit,
+    contentDescription: String = "Slideshow photo",
 ) {
     key(retryNonce) {
         AsyncImage(
             model = request,
-            contentDescription = "Slideshow photo",
+            contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
             imageLoader = imageLoader,
             contentScale = ContentScale.Fit,

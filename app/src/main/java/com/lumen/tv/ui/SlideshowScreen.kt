@@ -45,9 +45,8 @@ import com.lumen.tv.data.SlideItem
 import com.lumen.tv.data.captureTime
 import com.lumen.tv.data.mediaKind
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
-
-private val DATE_FMT = DateTimeFormatter.ofPattern("d MMM yyyy HH:mm")
 
 /** How often to ask whether the account behind the relink banner has been relinked. */
 private const val RELINK_CHECK_MS = 60_000L
@@ -336,6 +335,15 @@ fun SlideshowScreen(
                 }
             }
         } else if (slide != null && (request != null || videoUrl != null)) {
+            // Locale-aware capture date (regional order and 12/24-hour clock
+            // come from the device locale, not a fixed pattern); the same
+            // text is reused for the caption and the slide announcement.
+            val dateText = captureTime(slide.item.taken_at, slide.item.tz_offset)
+                .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT))
+            val slideDescription = buildString {
+                append("Slideshow photo ${slide.position + 1} of ${slide.total}, $dateText")
+                slide.item.location?.let { append(", $it") }
+            }
             if (videoUrl != null) {
                 VideoSlide(
                     slideId = slide.item.id,
@@ -358,6 +366,7 @@ fun SlideshowScreen(
                     imageLoader = imageLoader,
                     onSuccess = { vm.onImageRendered() },
                     onError = { vm.onImageError(it.result.throwable) },
+                    contentDescription = slideDescription,
                 )
             }
             // Overlay: position + capture date/location.
@@ -376,7 +385,7 @@ fun SlideshowScreen(
                 Text("${slide.position + 1} / ${slide.total}", style = captionStyle)
                 val item = slide.item
                 val text = buildString {
-                    append(captureTime(item.taken_at, item.tz_offset).format(DATE_FMT))
+                    append(dateText)
                     item.location?.let { append(" • $it") }
                 }
                 Text(text, style = captionStyle)
