@@ -93,7 +93,7 @@ data class SlideshowUiState(
     val relinkBanner: Boolean = false,
     val notice: String? = null,
     val playing: Boolean = true,
-    val sizeBucket: String = com.lumen.tv.data.DEFAULT_SIZE,
+    val sizeBucket: com.lumen.tv.data.SizeBucket = com.lumen.tv.data.SizeBucket.P1080,
     /** Bump to make the screen load the current media again after a failure; a video retry resumes where it failed. */
     val imageRetryNonce: Int = 0,
     /** Bump to restart the current video from the beginning (replay, not a retry). */
@@ -104,7 +104,7 @@ data class SlideshowUiState(
 private const val WINDOW_AHEAD = MAX_PEEK_N
 private const val WINDOW_BEHIND = 8
 private const val WINDOW_MAX = WINDOW_AHEAD + WINDOW_BEHIND + 1
-private const val FALLBACK_SIZE = "720p"
+private val FALLBACK_SIZE = com.lumen.tv.data.SizeBucket.P720
 internal const val MAX_CONSECUTIVE_SKIPS = 5
 private const val MAX_ITEM_RETRIES = 4
 private const val NOTICE_MS = 5_000L
@@ -174,18 +174,18 @@ class SlideshowViewModel(
     /** Dispose prefetches for slides that are no longer in the window (all of them on sign-out/clear). */
     private fun cancelStalePrefetches() = cancelPrefetch(windowKeys())
     private var windowTotal: Long? = null
-    private var windowBucket: String? = null
+    private var windowBucket: com.lumen.tv.data.SizeBucket? = null
 
     /** A 4k bucket on a surface that renders at 1080p could only be downsampled; ask for 1080p instead. */
-    private fun capBucket(bucket: String): String =
-        if (!canRender4k && bucket == "4k") "1080p" else bucket
+    private fun capBucket(bucket: com.lumen.tv.data.SizeBucket): com.lumen.tv.data.SizeBucket =
+        if (!canRender4k && bucket == com.lumen.tv.data.SizeBucket.K4) com.lumen.tv.data.SizeBucket.P1080 else bucket
 
     fun start() {
         if (started) return
         started = true
         viewModelScope.launch {
             val session = withContext(io) { sessionStore.session.first() }
-            currentIntervalSecs = session.intervalSecs.coerceIn(5, 120)
+            currentIntervalSecs = com.lumen.tv.data.clampIntervalSecs(session.intervalSecs)
             _state.update {
                 it.copy(sizeBucket = capBucket(session.sizeBucket), playing = true)
             }
@@ -553,7 +553,7 @@ class SlideshowViewModel(
         }
     }
 
-    private fun addToWindow(entries: List<PeekEntry>, total: Long, bucket: String) {
+    private fun addToWindow(entries: List<PeekEntry>, total: Long, bucket: com.lumen.tv.data.SizeBucket) {
         synchronized(window) {
             if (windowBucket != bucket || windowTotal != total) {
                 window.clear()
@@ -626,7 +626,7 @@ class SlideshowViewModel(
     }
 
     /** True when the window has no usable entries or misses a neighbour of [position] in direction [dir]. */
-    private fun windowMissing(position: Long, total: Long, bucket: String, dir: Long, count: Long): Boolean =
+    private fun windowMissing(position: Long, total: Long, bucket: com.lumen.tv.data.SizeBucket, dir: Long, count: Long): Boolean =
         synchronized(window) {
             windowBucket != bucket || (1..count).any { (position + dir * it).mod(total) !in window }
         }
@@ -708,7 +708,7 @@ class SlideshowViewModel(
      * with `position + 1` wraps back onto the same entry, and the server
      * rebuilds its `image_url` at the new bucket.
      */
-    private fun refetchCurrentAt(size: String) {
+    private fun refetchCurrentAt(size: com.lumen.tv.data.SizeBucket) {
         val slide = _state.value.slide ?: return
         val gen = ++loadGen
         cancelInFlight()

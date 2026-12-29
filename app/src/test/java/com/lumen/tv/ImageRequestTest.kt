@@ -12,27 +12,24 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Prefetch and display must produce identical cache keys (memory + disk). */
+/** The single request builder keys cache entries by URL (memory + disk). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class ImageRequestTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun prefetchAndDisplayShareKeys() {
+    fun requestKeysCacheByUrl() {
         val url = "http://h:8080/v1/media/3/image?size=1080p"
-        val display = ImageRequests.display(context, url, 1920, 1080)
-        val prefetch = ImageRequests.prefetch(context, url, 1920, 1080)
-        assertEquals(display.memoryCacheKey, prefetch.memoryCacheKey)
-        assertEquals(display.diskCacheKey, prefetch.diskCacheKey)
-        assertEquals(url, display.memoryCacheKey)
-        assertEquals(url, display.diskCacheKey)
-        assertEquals(Precision.INEXACT, display.precision)
+        val req = ImageRequests.request(context, url, 1920, 1080)
+        assertEquals(url, req.memoryCacheKey)
+        assertEquals(url, req.diskCacheKey)
+        assertEquals(Precision.INEXACT, req.precision)
     }
 
     @Test
     fun requestSizeMatchesScreen() = runTest {
-        val req = ImageRequests.display(context, "http://h/x", 1920, 1080)
+        val req = ImageRequests.request(context, "http://h/x", 1920, 1080)
         assertEquals(1920, (req.sizeResolver.size().width as coil3.size.Dimension.Pixels).px)
         assertEquals(1080, (req.sizeResolver.size().height as coil3.size.Dimension.Pixels).px)
     }

@@ -6,7 +6,7 @@ import com.lumen.tv.data.Album
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.ui.AlbumPickerViewModel
-import com.lumen.tv.ui.AlbumSort
+import com.lumen.tv.data.AlbumSort
 import com.lumen.tv.ui.sortAlbums
 import java.io.File
 import kotlinx.coroutines.CoroutineScope

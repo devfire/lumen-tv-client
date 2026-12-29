@@ -30,9 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
@@ -80,10 +77,7 @@ fun PhotoGridScreen(
         if (showsGrid) {
             gridFocus.restore(grid, state.entries.size) { state.entries[it].position }
         } else {
-            try {
-                buttonFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-            }
+            buttonFocus.requestFocusSafely()
         }
     }
     // Stay ahead of the D-pad: fetch more pages as the last visible cell nears
@@ -97,13 +91,7 @@ fun PhotoGridScreen(
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)
-            .onKeyEvent { event ->
-                if (event.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && event.key == Key.Menu) {
-                    onOpenSettings(); true
-                } else {
-                    false
-                }
-            },
+            .onMenuKey(onOpenSettings),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

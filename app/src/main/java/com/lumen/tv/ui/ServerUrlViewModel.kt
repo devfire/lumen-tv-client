@@ -229,9 +229,7 @@ class ServerUrlViewModel(
     companion object {
         fun factory(app: LumenApp, onConnected: () -> Unit): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val apiFor: (String) -> LumenApi? = { raw ->
-                    LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, app.sharedHttp.client) }
-                }
+                val apiFor: (String) -> LumenApi? = { raw -> app.apiFor(raw) }
                 ServerUrlViewModel(app, app.sessionStore, apiFor, onConnected = onConnected)
             }
         }

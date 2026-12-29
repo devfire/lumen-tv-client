@@ -26,9 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.dp
@@ -67,22 +64,13 @@ fun AlbumPickerScreen(vm: AlbumPickerViewModel, api: LumenApi, lastAlbumId: Long
                 if (it == 0) ALL_PHOTOS_KEY else sortedAlbums[it - 1].id
             }
         } else {
-            try {
-                retryFocus.requestFocus()
-            } catch (_: IllegalStateException) {
-            }
+            retryFocus.requestFocusSafely()
         }
     }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)
-            .onKeyEvent { event ->
-                if (event.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN && event.key == Key.Menu) {
-                    onOpenSettings(); true
-                } else {
-                    false
-                }
-            },
+            .onMenuKey(onOpenSettings),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

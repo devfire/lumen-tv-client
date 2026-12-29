@@ -9,7 +9,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.lumen.tv.LumenApp
 import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
-import com.lumen.tv.data.DEFAULT_SIZE
+import com.lumen.tv.data.DEFAULT_INTERVAL_SECS
+import com.lumen.tv.data.SizeBucket
+import com.lumen.tv.data.clampIntervalSecs
 import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
@@ -36,8 +38,8 @@ fun renderWidthPx(context: Context): Int = context.resources.displayMetrics.widt
 
 data class SettingsState(
     val serverUrl: String = "",
-    val intervalSecs: Int = 5,
-    val sizeBucket: String = DEFAULT_SIZE,
+    val intervalSecs: Int = DEFAULT_INTERVAL_SECS,
+    val sizeBucket: SizeBucket = SizeBucket.P1080,
     val saving: Boolean = false,
     val error: String? = null,
     val canOffer4k: Boolean = false,
@@ -56,12 +58,8 @@ data class SettingsState(
 class SettingsViewModel(
     private val app: LumenApp,
     private val sessionStore: SessionStore = app.sessionStore,
-    private val apiFor: (String) -> LumenApi? = { raw ->
-        LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, app.sharedHttp.client) }
-    },
-    private val migrationApiFor: (String) -> LumenApi? = { raw ->
-        LumenApi.normalizeBaseUrl(raw)?.let { LumenApi(it, app.sharedHttp.clientForOrigin(it)) }
-    },
+    private val apiFor: (String) -> LumenApi? = { raw -> app.apiFor(raw) },
+    private val migrationApiFor: (String) -> LumenApi? = { raw -> app.apiForOrigin(raw) },
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val onSignedOut: () -> Unit = {},
 ) : ViewModel() {
@@ -78,7 +76,7 @@ class SettingsViewModel(
                     intervalSecs = s.intervalSecs,
                     // A 4k bucket persisted while the surface could render it
                     // must not come back on a 1080p surface.
-                    sizeBucket = if (!canOffer4k && s.sizeBucket == "4k") "1080p" else s.sizeBucket,
+                    sizeBucket = if (!canOffer4k && s.sizeBucket == SizeBucket.K4) SizeBucket.P1080 else s.sizeBucket,
                     canOffer4k = canOffer4k,
                 )
             }
@@ -90,11 +88,11 @@ class SettingsViewModel(
     }
 
     fun stepInterval(delta: Int) {
-        _state.update { it.copy(intervalSecs = (it.intervalSecs + delta).coerceIn(5, 120)) }
+        _state.update { it.copy(intervalSecs = clampIntervalSecs(it.intervalSecs + delta)) }
     }
 
-    fun selectSize(bucket: String) {
-        if (bucket == "4k" && !_state.value.canOffer4k) return
+    fun selectSize(bucket: SizeBucket) {
+        if (bucket == SizeBucket.K4 && !_state.value.canOffer4k) return
         _state.update { it.copy(sizeBucket = bucket) }
     }
 

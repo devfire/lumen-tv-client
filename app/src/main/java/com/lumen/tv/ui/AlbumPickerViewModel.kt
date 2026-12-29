@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.lumen.tv.data.Album
+import com.lumen.tv.data.AlbumSort
 import com.lumen.tv.data.ApiErrorCode
 import com.lumen.tv.data.ApiResult
 import com.lumen.tv.data.LumenApi
@@ -32,20 +33,6 @@ data class AlbumPickerUiState(
     val error: String? = null,
     val sort: AlbumSort = AlbumSort.Title,
 )
-
-/** Album picker order; persisted by name in [com.lumen.tv.data.Session]. */
-enum class AlbumSort(val label: String) {
-    Title("Title A–Z"),
-    CreatedAsc("Oldest first"),
-    CreatedDesc("Newest first"),
-    ;
-
-    fun next(): AlbumSort = entries[(ordinal + 1) % entries.size]
-
-    companion object {
-        fun fromWire(value: String?): AlbumSort = entries.firstOrNull { it.name == value } ?: Title
-    }
-}
 
 /**
  * Untitled albums last, then title, then id. The title step is

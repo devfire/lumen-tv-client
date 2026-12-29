@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.PeekEntry
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.SizeBucket
 import com.lumen.tv.data.SlideItem
 import com.lumen.tv.ui.MediaErrorAction
 import com.lumen.tv.ui.SlideshowViewModel
@@ -186,7 +187,7 @@ class SlideshowImageErrorTest {
     @Test
     fun stored4kIsCappedTo1080pOn1080pSurface() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        store.setSizeBucket("4k")
+        store.setSizeBucket(SizeBucket.K4)
         // No onImageRendered: no window fill and no advance timer, so the
         // post-body idle drain issues no request.
         server.enqueue(me())
@@ -194,7 +195,7 @@ class SlideshowImageErrorTest {
         val viewModel = vm(canRender4k = false)
         viewModel.start()
         runCurrent()
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
     }
 
     @Test
@@ -229,7 +230,7 @@ class SlideshowImageErrorTest {
         runCurrent()
 
         assertTrue(viewModel.state.value.relinkBanner)
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
         val path = server.takeRequest().path!!
         assertTrue(path.contains("position=0"))
         assertTrue(path.contains("size=1080p"))
@@ -262,7 +263,7 @@ class SlideshowImageErrorTest {
         runCurrent()
 
         assertFalse(viewModel.state.value.relinkBanner)
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
         assertTrue(server.takeRequest().path!!.contains("position=0"))
     }
 
@@ -279,7 +280,7 @@ class SlideshowImageErrorTest {
         advanceTimeBy(5_000)
         runCurrent()
 
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
         assertFalse(viewModel.state.value.relinkBanner)
         assertEquals(0L, viewModel.state.value.slide!!.position)
         assertEquals(nonceBefore + 1, viewModel.state.value.imageRetryNonce)
@@ -346,22 +347,22 @@ class SlideshowImageErrorTest {
         advanceTimeBy(1_000)
         runCurrent()
 
-        assertEquals("720p", viewModel.state.value.sizeBucket)
-        assertEquals("1080p", store.session.first().sizeBucket)
+        assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, store.session.first().sizeBucket)
         assertTrue(viewModel.state.value.notice!!.contains("Reduced image quality"))
         assertTrue(server.takeRequest().path!!.contains("size=720p"))
 
         // An unrelated settings change must not undo the fallback.
         store.setIntervalSecs(30)
         runCurrent()
-        assertEquals("720p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
 
         // A second decode failure retries nothing: skip to next instead.
         viewModel.onImageDecodeFailure()
         runCurrent()
         advanceTimeBy(1_000)
         runCurrent()
-        assertEquals("720p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
         assertTrue(viewModel.state.value.notice!!.contains("could not be shown"))
     }
 
@@ -511,10 +512,10 @@ class SlideshowImageErrorTest {
         val viewModel = startAt(0)
         server.enqueue(slide(0)) // refetch current slide at 720p
 
-        store.setSizeBucket("720p")
+        store.setSizeBucket(SizeBucket.P720)
         runCurrent()
 
-        assertEquals("720p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
         val refetchPath = server.takeRequest().path!!
         assertTrue(refetchPath.startsWith("/v1/slideshow/prev?"))
         assertTrue(refetchPath.contains("size=720p"))
@@ -580,12 +581,12 @@ class SlideshowImageErrorTest {
         // Interval timer and settings changes must not advance or refetch a video.
         advanceTimeBy(120_000)
         runCurrent()
-        store.setSizeBucket("720p")
+        store.setSizeBucket(SizeBucket.P720)
         store.setIntervalSecs(5)
         runCurrent()
         advanceTimeBy(10_000)
         runCurrent()
-        assertEquals("720p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P720, viewModel.state.value.sizeBucket)
         assertEquals(requestsAfterReady, server.requestCount)
 
         // Ending while playing advances via next().
@@ -796,7 +797,7 @@ class SlideshowImageErrorTest {
         runCurrent()
         assertEquals(nonceBefore + 1, viewModel.state.value.imageRetryNonce)
         assertEquals(requestsBeforeRetry, server.requestCount)
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
 
         // 404 shows skip notice and advances without 720p demotion.
         server.enqueue(videoSlide(1, total = 2))
@@ -804,7 +805,7 @@ class SlideshowImageErrorTest {
         runCurrent()
         assertTrue(viewModel.state.value.notice!!.contains("skipped"))
         assertEquals(1L, viewModel.state.value.slide!!.position)
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
 
         // 409 sets relink banner and hits consecutive-skip cap (total = 2) -> pauses.
         val requestsBeforeCap = server.requestCount
@@ -815,7 +816,7 @@ class SlideshowImageErrorTest {
         assertTrue(viewModel.state.value.relinkBanner)
         assertFalse(viewModel.state.value.playing)
         assertTrue(viewModel.state.value.notice!!.contains("paused"))
-        assertEquals("1080p", viewModel.state.value.sizeBucket)
+        assertEquals(SizeBucket.P1080, viewModel.state.value.sizeBucket)
         assertEquals(requestsBeforeCap, server.requestCount)
     }
 

@@ -5,7 +5,6 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -29,9 +28,18 @@ val LumenJson = Json {
     explicitNulls = false
 }
 
-val SizeBuckets = setOf("720p", "1080p", "4k")
+/** Image/video size tiers the server offers; [wire] is the `size` query value. */
+enum class SizeBucket(val wire: String) {
+    P720("720p"),
+    P1080("1080p"),
+    K4("4k"),
+    ;
 
-const val DEFAULT_SIZE = "1080p"
+    companion object {
+        /** Unknown/absent persisted values fall back to 1080p. */
+        fun fromWire(wire: String?): SizeBucket = entries.firstOrNull { it.wire == wire } ?: P1080
+    }
+}
 const val DEFAULT_PEEK_N = 3
 const val MAX_PEEK_N = 8
 const val MAX_JSON_RESPONSE_BYTES = 2L * 1024 * 1024
@@ -46,7 +54,7 @@ class ResponseTooLargeException(val maxBytes: Long) :
  * whole library.
  *
  * Query discipline: only send `position`/`album_id` when non-null, `size` from
- * [SizeBuckets], `n` clamped to [MAX_PEEK_N]. Never send unknown keys
+ * [SizeBucket], `n` clamped to [MAX_PEEK_N]. Never send unknown keys
  * (`deny_unknown_fields` → 400).
  */
 class LumenApi(
@@ -80,13 +88,13 @@ class LumenApi(
 
     suspend fun albums(): ApiResult<Albums> = getJson("/v1/albums")
 
-    suspend fun slideNext(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+    suspend fun slideNext(position: Long?, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Slide> =
         getJson("/v1/slideshow/next", slideParams(position, size, albumId))
 
-    suspend fun slidePrev(position: Long?, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Slide> =
+    suspend fun slidePrev(position: Long?, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Slide> =
         getJson("/v1/slideshow/prev", slideParams(position, size, albumId))
 
-    suspend fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: String = DEFAULT_SIZE, albumId: Long? = null): ApiResult<Peek> {
+    suspend fun peek(position: Long?, n: Int = DEFAULT_PEEK_N, size: SizeBucket = SizeBucket.P1080, albumId: Long? = null): ApiResult<Peek> {
         val params = slideParams(position, size, albumId).toMutableList()
         params += "n" to n.coerceIn(1, MAX_PEEK_N).toString()
         return getJson("/v1/slideshow/peek", params)
@@ -174,10 +182,9 @@ class LumenApi(
         if (!raw.isSuccessful) {
             return errorResult(raw.code, raw.retryAfter, raw.body)
         }
+        // SerializationException extends IllegalArgumentException: one catch covers both.
         return try {
             ApiResult.Ok(LumenJson.decodeFromString<T>(raw.body))
-        } catch (e: SerializationException) {
-            malformed(req, e)
         } catch (e: IllegalArgumentException) {
             malformed(req, e)
         }
@@ -224,11 +231,8 @@ class LumenApi(
     }
 
     private fun errorResult(status: Int, retryAfter: String?, body: String): ApiResult<Nothing> {
-        val code = try {
-            ApiErrorCode.fromWire(LumenJson.decodeFromString<ApiErrorEnvelope>(body).error.code)
-        } catch (_: Exception) {
-            if (status == 401) ApiErrorCode.Unauthorized else ApiErrorCode.Unknown("http_$status")
-        }
+        val code = decodeOrNull<ApiErrorEnvelope>(body)?.let { ApiErrorCode.fromWire(it.error.code) }
+            ?: if (status == 401) ApiErrorCode.Unauthorized else ApiErrorCode.Unknown("http_$status")
         val retrySecs = clampRetryAfterSecs(retryAfter?.trim()?.toLongOrNull())
         if (status == 401) return ApiResult.Http(ApiErrorCode.Unauthorized, status, retrySecs)
         return ApiResult.Http(code, status, retrySecs)
@@ -240,8 +244,8 @@ class LumenApi(
         return b.build()
     }
 
-    private fun slideParams(position: Long?, size: String, albumId: Long? = null): List<Pair<String, String>> {
-        val params = mutableListOf("size" to (size.takeIf { it in SizeBuckets } ?: DEFAULT_SIZE))
+    private fun slideParams(position: Long?, size: SizeBucket, albumId: Long? = null): List<Pair<String, String>> {
+        val params = mutableListOf("size" to size.wire)
         if (position != null) params += "position" to position.toString()
         if (albumId != null) params += "album_id" to albumId.toString()
         return params
@@ -311,16 +315,8 @@ class LumenApi(
         }
 
         /** True iff `GET /healthz` returned HTTP 200 with JSON `{"status":"ok"}`. */
-        fun isHealthyResponse(code: Int, body: String): Boolean {
-            if (code != 200) return false
-            return try {
-                LumenJson.decodeFromString<HealthStatus>(body).status == "ok"
-            } catch (_: SerializationException) {
-                false
-            } catch (_: IllegalArgumentException) {
-                false
-            }
-        }
+        fun isHealthyResponse(code: Int, body: String): Boolean =
+            code == 200 && decodeOrNull<HealthStatus>(body)?.status == "ok"
     }
 }
 
@@ -346,6 +342,14 @@ private fun ResponseBody.readBoundedUtf8(call: Call, maxBytes: Long): String {
     val charset = contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
     return buffer.readString(charset)
 }
+
+/** Tolerant decode for callers that only need a fallback value on bad JSON. */
+private inline fun <reified T> decodeOrNull(body: String): T? =
+    try {
+        LumenJson.decodeFromString<T>(body)
+    } catch (_: Exception) {
+        null
+    }
 
 private inline fun <R> ApiResult<Pair<Int, String>>.flatMap(
     f: (code: Int, body: String) -> ApiResult<R>,

@@ -12,29 +12,17 @@ import coil3.size.Precision
  * with [Precision.INEXACT] (any cached image ≥ target size is reused).
  */
 object ImageRequests {
-    fun display(
+    /** One builder for display and prefetch: identical data, size, and cache keys. */
+    fun request(
         context: Context,
         resolvedUrl: String,
         screenWidthPx: Int,
         screenHeightPx: Int,
-    ): ImageRequest = base(context, resolvedUrl, screenWidthPx, screenHeightPx).build()
-
-    fun prefetch(
-        context: Context,
-        resolvedUrl: String,
-        screenWidthPx: Int,
-        screenHeightPx: Int,
-    ): ImageRequest = base(context, resolvedUrl, screenWidthPx, screenHeightPx).build()
-
-    private fun base(
-        context: Context,
-        resolvedUrl: String,
-        screenWidthPx: Int,
-        screenHeightPx: Int,
-    ): ImageRequest.Builder = ImageRequest.Builder(context)
+    ): ImageRequest = ImageRequest.Builder(context)
         .data(resolvedUrl)
         .size(screenWidthPx, screenHeightPx)
         .precision(Precision.INEXACT)
         .memoryCacheKey(resolvedUrl)
         .diskCacheKey(resolvedUrl)
+        .build()
 }

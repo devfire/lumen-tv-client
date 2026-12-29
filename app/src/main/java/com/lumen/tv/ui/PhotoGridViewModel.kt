@@ -36,7 +36,7 @@ data class PhotoGridUiState(
 
 private const val PAGE = MAX_PEEK_N
 /** Smallest server bucket; Coil downsamples to the grid cell. */
-private const val THUMB_SIZE = "720p"
+private val THUMB_SIZE = com.lumen.tv.data.SizeBucket.P720
 /** Fetched up front: about two screens of the 4-column grid. */
 private const val INITIAL_TARGET = 32
 

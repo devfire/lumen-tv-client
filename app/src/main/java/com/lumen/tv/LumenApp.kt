@@ -12,6 +12,7 @@ import coil3.memory.MemoryCache
 import coil3.network.cachecontrol.CacheControlCacheStrategy
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.lumen.tv.data.HttpClient
+import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
 
 internal const val IMAGE_MEMORY_CACHE_PERCENT = 0.25
@@ -36,6 +37,14 @@ class LumenApp : Application(), SingletonImageLoader.Factory {
     }
 
     val sessionStore: SessionStore by lazy { SessionStore(this) }
+
+    /** API client for a persisted/generated server URL; null when the URL is unusable. */
+    fun apiFor(rawUrl: String?): LumenApi? =
+        rawUrl?.let { LumenApi.normalizeBaseUrl(it) }?.let { LumenApi(it, sharedHttp.client) }
+
+    /** Like [apiFor], but with a client that sends the bearer token to a new origin (migration only). */
+    fun apiForOrigin(rawUrl: String): LumenApi? =
+        LumenApi.normalizeBaseUrl(rawUrl)?.let { LumenApi(it, sharedHttp.clientForOrigin(it)) }
 
     @OptIn(ExperimentalCoilApi::class)
     override fun newImageLoader(context: android.content.Context): ImageLoader =

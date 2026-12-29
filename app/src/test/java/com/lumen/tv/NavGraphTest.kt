@@ -32,17 +32,17 @@ class NavGraphTest {
             composable(Routes.PAIRING) {}
             composable(Routes.ALBUMS) {}
             composable(
-                route = "${Routes.PHOTOS}?albumId={albumId}&title={title}",
+                route = "${Routes.PHOTOS}?title={title}&albumId={albumId}",
                 arguments = listOf(
-                    navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
                     navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("albumId") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) {}
             composable(
-                route = "${Routes.SLIDESHOW}?albumId={albumId}&start={start}",
+                route = "${Routes.SLIDESHOW}?start={start}&albumId={albumId}",
                 arguments = listOf(
-                    navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
-                    navArgument("start") { type = NavType.LongType },
+                    navArgument("start") { type = NavType.LongType; defaultValue = 0L },
+                    navArgument("albumId") { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) {}
             composable(Routes.SETTINGS) {}

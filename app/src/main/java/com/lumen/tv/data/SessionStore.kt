@@ -31,6 +31,13 @@ private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataS
     produceMigrations = { listOf(SessionStore.OriginOnlyServerUrl) },
 )
 
+/** Slideshow advance interval bounds/default, shared by store and ViewModels. */
+const val MIN_INTERVAL_SECS = 5
+const val MAX_INTERVAL_SECS = 120
+const val DEFAULT_INTERVAL_SECS = MIN_INTERVAL_SECS
+
+fun clampIntervalSecs(secs: Int): Int = secs.coerceIn(MIN_INTERVAL_SECS, MAX_INTERVAL_SECS)
+
 data class Session(
     val serverUrl: String = "",
     val deviceToken: String? = null,
@@ -38,10 +45,10 @@ data class Session(
     val deviceName: String? = null,
     /** Last album picked on the picker; null = whole library. Highlight only — route carries the pick. */
     val albumId: Long? = null,
-    val sizeBucket: String = DEFAULT_SIZE,
-    val intervalSecs: Int = 5,
+    val sizeBucket: SizeBucket = SizeBucket.P1080,
+    val intervalSecs: Int = DEFAULT_INTERVAL_SECS,
     /** Album picker sort order (`AlbumSort` name); unknown → title order. */
-    val albumSort: String = "Title",
+    val albumSort: String = AlbumSort.Title.name,
 ) {
     /** Keeps the bearer token out of logs and crash reports. */
     override fun toString(): String = "Session(deviceId=$deviceId, paired=${deviceToken != null})"
@@ -49,8 +56,8 @@ data class Session(
 
 /** Playback settings, exposed without credentials so observers never trigger a token decrypt. */
 data class SessionSettings(
-    val sizeBucket: String = DEFAULT_SIZE,
-    val intervalSecs: Int = 5,
+    val sizeBucket: SizeBucket = SizeBucket.P1080,
+    val intervalSecs: Int = DEFAULT_INTERVAL_SECS,
 )
 
 /**
@@ -87,9 +94,9 @@ class SessionStore(
             deviceId = p[Keys.DeviceId],
             deviceName = p[Keys.DeviceName],
             albumId = p[Keys.AlbumId],
-            sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
-            intervalSecs = p[Keys.IntervalSecs] ?: 5,
-            albumSort = p[Keys.AlbumSort] ?: "Title",
+            sizeBucket = SizeBucket.fromWire(p[Keys.SizeBucket]),
+            intervalSecs = p[Keys.IntervalSecs] ?: DEFAULT_INTERVAL_SECS,
+            albumSort = p[Keys.AlbumSort] ?: AlbumSort.Title.name,
         )
     }
         .distinctUntilChanged()
@@ -97,8 +104,8 @@ class SessionStore(
 
     val settings: Flow<SessionSettings> = store.data.map { p ->
         SessionSettings(
-            sizeBucket = p[Keys.SizeBucket] ?: DEFAULT_SIZE,
-            intervalSecs = (p[Keys.IntervalSecs] ?: 5).coerceIn(5, 120),
+            sizeBucket = SizeBucket.fromWire(p[Keys.SizeBucket]),
+            intervalSecs = clampIntervalSecs(p[Keys.IntervalSecs] ?: DEFAULT_INTERVAL_SECS),
         )
     }
         .distinctUntilChanged()
@@ -194,7 +201,7 @@ class SessionStore(
     }
 
     suspend fun setIntervalSecs(secs: Int) {
-        store.edit { it[Keys.IntervalSecs] = secs.coerceIn(5, 120) }
+        store.edit { it[Keys.IntervalSecs] = clampIntervalSecs(secs) }
     }
 
     /** Record the pick. */
@@ -209,8 +216,8 @@ class SessionStore(
         store.edit { it[Keys.AlbumSort] = sort }
     }
 
-    suspend fun setSizeBucket(bucket: String) {
-        store.edit { it[Keys.SizeBucket] = bucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE }
+    suspend fun setSizeBucket(bucket: SizeBucket) {
+        store.edit { it[Keys.SizeBucket] = bucket.wire }
     }
 
     /**
@@ -221,13 +228,13 @@ class SessionStore(
     suspend fun saveSettings(
         serverUrl: String,
         intervalSecs: Int,
-        sizeBucket: String,
+        sizeBucket: SizeBucket,
         clearToken: Boolean = false,
     ) {
         store.edit {
             it[Keys.ServerUrl] = serverUrl
-            it[Keys.IntervalSecs] = intervalSecs.coerceIn(5, 120)
-            it[Keys.SizeBucket] = sizeBucket.takeIf { b -> b in SizeBuckets } ?: DEFAULT_SIZE
+            it[Keys.IntervalSecs] = clampIntervalSecs(intervalSecs)
+            it[Keys.SizeBucket] = sizeBucket.wire
             if (clearToken) {
                 it.remove(Keys.EncryptedDeviceToken)
                 it.remove(Keys.LegacyDeviceToken)

@@ -33,14 +33,8 @@ fun PairingScreen(
     val changeServerFocus = remember { FocusRequester() }
 
     LaunchedEffect(state.statusMessage != null) {
-        try {
-            if (state.statusMessage != null) {
-                retryFocus.requestFocus()
-            } else {
-                changeServerFocus.requestFocus()
-            }
-        } catch (_: IllegalStateException) {
-        }
+        if (state.statusMessage != null) retryFocus.requestFocusSafely()
+        else changeServerFocus.requestFocusSafely()
     }
 
     Column(

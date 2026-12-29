@@ -179,7 +179,7 @@ fun SlideshowScreen(
             entries.forEach { entry ->
                 api.resolve(entry.item.image_url)?.let { url ->
                     val disposable = imageLoader.enqueue(
-                        ImageRequests.prefetch(
+                        ImageRequests.request(
                             context,
                             url,
                             screenW,
@@ -231,7 +231,7 @@ fun SlideshowScreen(
     val request = remember(slide?.item?.image_url, state.sizeBucket, screenW, screenH) {
         slide?.let { s ->
             api.resolve(s.item.image_url)?.let { url ->
-                ImageRequests.display(context, url, screenW, screenH)
+                ImageRequests.request(context, url, screenW, screenH)
             }
         }
     }
@@ -246,10 +246,7 @@ fun SlideshowScreen(
     LaunchedEffect(blocked, hasSlide) {
         centerKeyTracker.reset()
         val target = if (blocked) emptyButtonFocus else rootFocus
-        try {
-            target.requestFocus()
-        } catch (_: IllegalStateException) {
-        }
+        target.requestFocusSafely()
     }
 
     // focusable() is load-bearing: focusRequester alone cannot hold focus,

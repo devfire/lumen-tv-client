@@ -22,6 +22,7 @@ import androidx.tv.material3.Text
 import com.lumen.tv.BuildConfig
 import com.lumen.tv.LumenApp
 import com.lumen.tv.data.LumenApi
+import com.lumen.tv.data.SizeBucket
 @Composable
 fun SettingsScreen(app: LumenApp, onSignedOut: () -> Unit, onBack: () -> Unit) {
     val vm: SettingsViewModel = viewModel(
@@ -36,12 +37,7 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
     val state by vm.state.collectAsState()
     val focus = remember { FocusRequester() }
 
-    LaunchedEffect(Unit) {
-        try {
-            focus.requestFocus()
-        } catch (_: IllegalStateException) {
-        }
-    }
+    LaunchedEffect(Unit) { focus.requestFocusSafely() }
 
     Column(
         modifier = Modifier.fillMaxSize().padding(48.dp),
@@ -70,14 +66,14 @@ private fun SettingsContent(vm: SettingsViewModel, onBack: () -> Unit) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("720p", "1080p").forEach { bucket ->
+            listOf(SizeBucket.P720, SizeBucket.P1080).forEach { bucket ->
                 Button(onClick = { vm.selectSize(bucket) }) {
-                    Text(if (state.sizeBucket == bucket) "● $bucket" else bucket)
+                    Text(if (state.sizeBucket == bucket) "● ${bucket.wire}" else bucket.wire)
                 }
             }
             if (state.canOffer4k) {
-                Button(onClick = { vm.selectSize("4k") }) {
-                    Text(if (state.sizeBucket == "4k") "● 4k" else "4k")
+                Button(onClick = { vm.selectSize(SizeBucket.K4) }) {
+                    Text(if (state.sizeBucket == SizeBucket.K4) "● 4k" else "4k")
                 }
             }
         }

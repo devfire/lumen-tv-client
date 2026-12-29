@@ -37,7 +37,7 @@ class PhotoSlideRetryTest {
                 )
             }
             .build()
-        val request = ImageRequests.display(activity, "http://h/v1/media/1/image", 1920, 1080)
+        val request = ImageRequests.request(activity, "http://h/v1/media/1/image", 1920, 1080)
         val nonce = mutableIntStateOf(0)
         activity.setContent {
             PhotoSlide(request, nonce.intValue, loader, onSuccess = {}, onError = {})

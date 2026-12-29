@@ -13,7 +13,7 @@ import coil3.SingletonImageLoader
 import coil3.asImage
 import coil3.memory.MemoryCache
 import com.lumen.tv.data.AesGcmTokenCrypto
-import com.lumen.tv.data.DEFAULT_SIZE
+import com.lumen.tv.data.SizeBucket
 import com.lumen.tv.data.Decryption
 import com.lumen.tv.data.SessionStore
 import com.lumen.tv.data.TokenCrypto
@@ -254,7 +254,7 @@ class SessionStoreTest {
         repeat(5) { s.session.first() }
         s.setIntervalSecs(15)
         s.session.first()
-        s.setSizeBucket("720p")
+        s.setSizeBucket(SizeBucket.P720)
         s.session.first()
         s.settings.first()
         assertEquals("tok-once", s.session.first().deviceToken)
@@ -279,7 +279,7 @@ class SessionStoreTest {
         val snap = s.session.first()
         assertEquals("", snap.serverUrl)
         assertNull(snap.deviceToken)
-        assertEquals(DEFAULT_SIZE, snap.sizeBucket)
+        assertEquals(SizeBucket.P1080, snap.sizeBucket)
         assertEquals(5, snap.intervalSecs)
 
         s.setIntervalSecs(500)
@@ -287,10 +287,10 @@ class SessionStoreTest {
         s.setIntervalSecs(1)
         assertEquals(5, s.session.first().intervalSecs)
 
-        s.setSizeBucket("nope")
-        assertEquals(DEFAULT_SIZE, s.session.first().sizeBucket)
-        s.setSizeBucket("4k")
-        assertEquals("4k", s.session.first().sizeBucket)
+        // An unknown persisted wire value falls back to 1080p on read.
+        assertEquals(SizeBucket.P1080, SizeBucket.fromWire("nope"))
+        s.setSizeBucket(SizeBucket.K4)
+        assertEquals(SizeBucket.K4, s.session.first().sizeBucket)
 
         s.setPairing("t", 1, "n")
         s.clearToken()

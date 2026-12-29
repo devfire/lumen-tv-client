@@ -37,11 +37,7 @@ fun ServerUrlScreen(vm: ServerUrlViewModel) {
 
     LaunchedEffect(state.servers) {
         if (!autoFocused && !interacted && state.servers.isNotEmpty()) {
-            try {
-                firstFocus.requestFocus()
-                autoFocused = true
-            } catch (_: IllegalStateException) {
-            }
+            if (firstFocus.requestFocusSafely()) autoFocused = true
         }
     }
 

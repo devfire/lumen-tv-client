@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.lumen.tv.data.HttpClient
 import com.lumen.tv.data.LumenApi
 import com.lumen.tv.data.SessionStore
+import com.lumen.tv.data.SizeBucket
 import com.lumen.tv.ui.SettingsViewModel
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -256,7 +257,7 @@ class SettingsViewModelTest {
         runCurrent()
 
         vm.stepInterval(15)
-        vm.selectSize("720p")
+        vm.selectSize(SizeBucket.P720)
 
         var callbackRan = false
         vm.savePrefsOnly {
@@ -269,7 +270,7 @@ class SettingsViewModelTest {
         assertTrue(callbackRan)
         val session = store.session.first()
         assertEquals(20, session.intervalSecs)
-        assertEquals("720p", session.sizeBucket)
+        assertEquals(SizeBucket.P720, session.sizeBucket)
         assertFalse(vm.state.value.saving)
     }
 

@@ -27,14 +27,23 @@ object Routes {
     const val SLIDESHOW = "slideshow"
     const val SETTINGS = "settings"
 
-    /** -1 sentinel = whole library (no `album_id` sent). */
+    /** Null [albumId] = whole library: the argument is omitted entirely. */
     fun photoGrid(albumId: Long?, title: String): String =
-        "$PHOTOS?albumId=${albumId ?: -1L}&title=${Uri.encode(title)}"
+        "$PHOTOS?title=${Uri.encode(title)}" + (albumId?.let { "&albumId=$it" } ?: "")
 
     /** [start] is the picked photo's slideshow position (0-based). */
     fun slideshow(albumId: Long?, start: Long): String =
-        "$SLIDESHOW?albumId=${albumId ?: -1L}&start=$start"
+        "$SLIDESHOW?start=$start" + (albumId?.let { "&albumId=$it" } ?: "")
 }
+
+/** API client for the current session's server URL, rebuilt only when it changes. */
+@Composable
+private fun rememberLumenApi(app: LumenApp, session: Session?): LumenApi? =
+    remember(session?.serverUrl) { app.apiFor(session?.serverUrl) }
+
+/** Parse the optional `albumId` argument; absent = whole library. */
+private fun albumIdArg(backStack: androidx.navigation.NavBackStackEntry): Long? =
+    backStack.arguments?.getString("albumId")?.toLongOrNull()
 
 internal fun initialRouteFor(session: Session): String = when {
     session.serverUrl.isEmpty() -> Routes.SERVER
@@ -48,6 +57,11 @@ internal fun NavController.navigateClearingBackStack(route: String) {
         popUpTo(graph.id) { inclusive = true }
         launchSingleTop = true
     }
+}
+
+/** Navigate to a route, refusing to stack a second copy of the destination on top. */
+internal fun NavController.navigateSingleTop(route: String) {
+    navigate(route) { launchSingleTop = true }
 }
 
 /** Navigate from pairing to server setup without duplicating [Routes.SERVER] on the stack. */
@@ -95,10 +109,7 @@ fun NavGraph(app: LumenApp) {
         }
         composable(Routes.PAIRING) {
             val sessionNow = session
-            val api = remember(sessionNow?.serverUrl) {
-                sessionNow?.serverUrl?.let { LumenApi.normalizeBaseUrl(it) }
-                    ?.let { LumenApi(it, app.sharedHttp.client) }
-            }
+            val api = rememberLumenApi(app, sessionNow)
             if (api != null) {
                 val vm: PairingViewModel = viewModel(
                     key = sessionNow?.serverUrl,
@@ -118,10 +129,7 @@ fun NavGraph(app: LumenApp) {
         }
         composable(Routes.ALBUMS) {
             val sessionNow = session
-            val api = remember(sessionNow?.serverUrl) {
-                sessionNow?.serverUrl?.let { LumenApi.normalizeBaseUrl(it) }
-                    ?.let { LumenApi(it, app.sharedHttp.client) }
-            }
+            val api = rememberLumenApi(app, sessionNow)
             if (api != null && sessionNow?.deviceToken != null) {
                 val vm: AlbumPickerViewModel = viewModel(
                     key = "albums:" + (sessionNow?.serverUrl ?: ""),
@@ -131,31 +139,28 @@ fun NavGraph(app: LumenApp) {
                         onUnauthorized = {
                             nav.navigateClearingBackStack(Routes.PAIRING)
                         },
-                        onPicked = { albumId, title -> nav.navigate(Routes.photoGrid(albumId, title)) },
+                        onPicked = { albumId, title -> nav.navigateSingleTop(Routes.photoGrid(albumId, title)) },
                     ),
                 )
                 AlbumPickerScreen(
                     vm = vm,
                     api = api,
                     lastAlbumId = sessionNow?.albumId,
-                    onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                    onOpenSettings = { nav.navigateSingleTop(Routes.SETTINGS) },
                 )
             }
         }
         composable(
-            route = "${Routes.PHOTOS}?albumId={albumId}&title={title}",
+            route = "${Routes.PHOTOS}?title={title}&albumId={albumId}",
             arguments = listOf(
-                navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
                 navArgument("title") { type = NavType.StringType; defaultValue = "" },
+                navArgument("albumId") { type = NavType.StringType; nullable = true; defaultValue = null },
             ),
         ) { backStack ->
-            val albumId = (backStack.arguments?.getLong("albumId") ?: -1L).takeIf { it >= 0 }
+            val albumId = albumIdArg(backStack)
             val title = backStack.arguments?.getString("title")?.takeIf { it.isNotBlank() } ?: "All photos"
             val sessionNow = session
-            val api = remember(sessionNow?.serverUrl) {
-                sessionNow?.serverUrl?.let { LumenApi.normalizeBaseUrl(it) }
-                    ?.let { LumenApi(it, app.sharedHttp.client) }
-            }
+            val api = rememberLumenApi(app, sessionNow)
             if (api != null && sessionNow?.deviceToken != null) {
                 val vm: PhotoGridViewModel = viewModel(
                     key = "photos:" + (sessionNow?.serverUrl ?: "") + "#" + (albumId?.toString() ?: "all"),
@@ -173,26 +178,22 @@ fun NavGraph(app: LumenApp) {
                     api = api,
                     title = title,
                     onBack = { nav.popBackStack() },
-                    onPick = { position -> nav.navigate(Routes.slideshow(albumId, position)) },
-                    onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                    onPick = { position -> nav.navigateSingleTop(Routes.slideshow(albumId, position)) },
+                    onOpenSettings = { nav.navigateSingleTop(Routes.SETTINGS) },
                 )
             }
         }
         composable(
-            route = "${Routes.SLIDESHOW}?albumId={albumId}&start={start}",
+            route = "${Routes.SLIDESHOW}?start={start}&albumId={albumId}",
             arguments = listOf(
-                navArgument("albumId") { type = NavType.LongType; defaultValue = -1L },
-                navArgument("start") { type = NavType.LongType },
+                navArgument("start") { type = NavType.LongType; defaultValue = 0L },
+                navArgument("albumId") { type = NavType.StringType; nullable = true; defaultValue = null },
             ),
         ) { backStack ->
-            val args = backStack.arguments
-            val albumId = (args?.getLong("albumId") ?: -1L).takeIf { it >= 0 }
-            val start = args?.getLong("start") ?: 0L
+            val albumId = albumIdArg(backStack)
+            val start = backStack.arguments?.getLong("start") ?: 0L
             val sessionNow = session
-            val api = remember(sessionNow?.serverUrl) {
-                sessionNow?.serverUrl?.let { LumenApi.normalizeBaseUrl(it) }
-                    ?.let { LumenApi(it, app.sharedHttp.client) }
-            }
+            val api = rememberLumenApi(app, sessionNow)
             if (api != null && sessionNow?.deviceToken != null) {
                 SlideshowScreen(
                     api = api,
@@ -202,7 +203,7 @@ fun NavGraph(app: LumenApp) {
                     onUnauthorized = {
                         nav.navigateClearingBackStack(Routes.PAIRING)
                     },
-                    onOpenSettings = { nav.navigate(Routes.SETTINGS) },
+                    onOpenSettings = { nav.navigateSingleTop(Routes.SETTINGS) },
                     // Back returns to the grid the photo was picked from.
                     onBack = { nav.popBackStack() },
                 )
